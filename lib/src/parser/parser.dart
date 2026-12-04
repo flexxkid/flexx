@@ -243,6 +243,14 @@ class Parser {
         return AssignExpression(expression.name, value);
       }
 
+      if (expression is IndexExpression) {
+        return IndexAssignExpression(
+          expression.target,
+          expression.index,
+          value,
+        );
+      }
+
       throw _error(operator, 'Invalid assignment target.');
     }
 
@@ -346,27 +354,70 @@ class Parser {
   Expression _call() {
     var expression = _primary();
 
-    while (_match(TokenType.leftParen)) {
-      final arguments = <Expression>[];
+    while (true) {
+      if (_match(TokenType.leftParen)) {
+        final arguments = <Expression>[];
 
-      if (!_check(TokenType.rightParen)) {
-        do {
-          arguments.add(_expression());
-        } while (_match(TokenType.comma));
+        if (!_check(TokenType.rightParen)) {
+          do {
+            arguments.add(_expression());
+          } while (_match(TokenType.comma));
+        }
+
+        final closingParen = _consume(
+          TokenType.rightParen,
+          'Expected ")" after arguments.',
+        );
+
+        expression = CallExpression(expression, closingParen, arguments);
+      } else if (_match(TokenType.leftBracket)) {
+        final index = _expression();
+
+        _consume(TokenType.rightBracket, 'Expected "]" after index.');
+
+        expression = IndexExpression(expression, index);
+      } else {
+        break;
       }
-
-      final closingParen = _consume(
-        TokenType.rightParen,
-        'Expected ")" after arguments.',
-      );
-
-      expression = CallExpression(expression, closingParen, arguments);
     }
 
     return expression;
   }
 
   Expression _primary() {
+    if (_match(TokenType.leftBracket)) {
+      final elements = <Expression>[];
+
+      if (!_check(TokenType.rightBracket)) {
+        do {
+          elements.add(_expression());
+        } while (_match(TokenType.comma));
+      }
+
+      _consume(TokenType.rightBracket, 'Expected "]" after list elements.');
+
+      return ListExpression(elements);
+    }
+
+    if (_match(TokenType.leftBrace)) {
+      final keys = <Expression>[];
+      final values = <Expression>[];
+
+      if (!_check(TokenType.rightBrace)) {
+        do {
+          keys.add(_expression());
+
+          _consume(TokenType.colon, 'Expected ":" after dictionary key.');
+
+          values.add(_expression());
+        } while (_match(TokenType.comma));
+      }
+
+      _consume(TokenType.rightBrace, 'Expected "}" after dictionary entries.');
+
+      return MapExpression(keys, values);
+    }
+
     if (_match(TokenType.nullKeyword)) {
       return const LiteralExpression(null);
     }

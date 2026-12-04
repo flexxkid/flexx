@@ -51,3 +51,31 @@ class CallExpression extends Expression {
 
   const CallExpression(this.callee, this.closingParen, this.arguments);
 }
+
+class ListExpression extends Expression {
+  final List<Expression> elements;
+
+  const ListExpression(this.elements);
+}
+
+class MapExpression extends Expression {
+  final List<Expression> keys;
+  final List<Expression> values;
+
+  const MapExpression(this.keys, this.values);
+}
+
+class IndexExpression extends Expression {
+  final Expression target;
+  final Expression index;
+
+  const IndexExpression(this.target, this.index);
+}
+
+class IndexAssignExpression extends Expression {
+  final Expression target;
+  final Expression index;
+  final Expression value;
+
+  const IndexAssignExpression(this.target, this.index, this.value);
+}

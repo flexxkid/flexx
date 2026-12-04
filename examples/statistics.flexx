@@ -1,0 +1,29 @@
+Flexx {
+
+    const observations = [
+        4, 6, 8, 10, 12,
+        16, 18, 20, 22, 24
+    ];
+
+    print "FLEXX STATISTICAL ANALYSIS";
+    print "==========================";
+
+    print "Observations: " + string(observations);
+    print "Sample size: " + length(observations);
+    print "Sum: " + sum(observations);
+    print "Mean: " + mean(observations);
+    print "Median: " + median(observations);
+    print "Minimum: " + min(observations);
+    print "Maximum: " + max(observations);
+    print "Population variance: " + variance(observations);
+    print "Population standard deviation: " + stddev(observations);
+
+    fn sampleVariance(data) {
+        return variance(data) * length(data) /
+            (length(data) - 1);
+    }
+
+    print "Sample variance: " + sampleVariance(observations);
+    print "Sample standard deviation: " +
+        sqrt(sampleVariance(observations));
+}

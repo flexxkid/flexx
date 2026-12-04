@@ -27,3 +27,6 @@ export 'src/compiler/bytecode_codec.dart';
 export 'src/compiler/function_prototype.dart';
 export 'src/runtime/builtins.dart';
 export 'src/runtime/compiled_function.dart';
+
+export 'src/runtime/collections.dart';
+export 'src/runtime/standard_library.dart';

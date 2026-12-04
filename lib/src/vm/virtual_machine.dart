@@ -1,3 +1,4 @@
+import '../runtime/collections.dart';
 import '../compiler/function_prototype.dart';
 import '../runtime/builtins.dart';
 import '../runtime/compiled_function.dart';
@@ -71,6 +72,62 @@ class VirtualMachine {
       final instruction = _bytecode.instructions[_instructionPointer++];
 
       switch (instruction.opcode) {
+        case OpCode.buildList:
+          final count = instruction.operand;
+
+          if (count is! int ||
+              count < 0 ||
+              count > _stack.length - _stackBase) {
+            throw StateError('Invalid list element count.');
+          }
+
+          final elements = List<Object?>.filled(count, null);
+
+          for (var i = count - 1; i >= 0; i--) {
+            elements[i] = _pop();
+          }
+
+          _push(elements.toList());
+          break;
+
+        case OpCode.buildMap:
+          final count = instruction.operand;
+
+          if (count is! int ||
+              count < 0 ||
+              count > (_stack.length - _stackBase) ~/ 2) {
+            throw StateError('Invalid dictionary entry count.');
+          }
+
+          final entries = <MapEntry<Object?, Object?>>[];
+
+          for (var i = 0; i < count; i++) {
+            final value = _pop();
+            final key = FlexxCollections.key(_pop());
+
+            entries.add(MapEntry(key, value));
+          }
+
+          _push(Map<Object?, Object?>.fromEntries(entries.reversed));
+
+          break;
+
+        case OpCode.getIndex:
+          final index = _pop();
+          final target = _pop();
+
+          _push(FlexxCollections.get(target, index));
+          break;
+
+        case OpCode.setIndex:
+          final value = _pop();
+          final index = _pop();
+          final target = _pop();
+
+          _push(FlexxCollections.set(target, index, value));
+
+          break;
+
         case OpCode.defineFunction:
           final index = instruction.operand;
 

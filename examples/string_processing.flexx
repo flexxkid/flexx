@@ -1,0 +1,35 @@
+Flexx {
+
+    let company = "  Capital Solutions  ";
+    let cleaned = trim(company);
+
+    print cleaned;
+    print upper(cleaned);
+    print lower(cleaned);
+
+    let services = split(
+        "Development,Networking,IoT",
+        ","
+    );
+
+    print services;
+    print length(services);
+
+    append(services, "Custom Software");
+
+    print join(services, " | ");
+
+    print replace(
+        "Hello World",
+        "World",
+        "Flexx"
+    );
+
+    print substring("Flexx Language", 0, 5);
+
+    print contains(cleaned, "Capital");
+    print startsWith(cleaned, "Capital");
+    print endsWith(cleaned, "Solutions");
+
+    print repeat("=", 30);
+}

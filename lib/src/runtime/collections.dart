@@ -1,0 +1,73 @@
+class FlexxCollections {
+  static int integer(Object? value) {
+    if (value is! num || !value.isFinite || value != value.truncate()) {
+      throw StateError('Expected an integer index.');
+    }
+
+    return value.toInt();
+  }
+
+  static int index(Object? value, int length) {
+    final result = integer(value);
+
+    if (result < 0 || result >= length) {
+      throw RangeError.index(
+        result,
+        List.filled(0, null),
+        'index',
+        null,
+        length,
+      );
+    }
+
+    return result;
+  }
+
+  static Object? key(Object? value) {
+    if (value == null || value is String || value is num || value is bool) {
+      return value;
+    }
+
+    throw StateError('Invalid dictionary key type.');
+  }
+
+  static Object? get(Object? target, Object? position) {
+    if (target is List) {
+      return target[index(position, target.length)];
+    }
+
+    if (target is String) {
+      final characters = target.runes.toList();
+
+      return String.fromCharCode(
+        characters[index(position, characters.length)],
+      );
+    }
+
+    if (target is Map) {
+      final normalized = key(position);
+
+      if (!target.containsKey(normalized)) {
+        throw StateError('Dictionary key not found: $position');
+      }
+
+      return target[normalized];
+    }
+
+    throw StateError('Value does not support indexing.');
+  }
+
+  static Object? set(Object? target, Object? position, Object? value) {
+    if (target is List) {
+      target[index(position, target.length)] = value;
+      return value;
+    }
+
+    if (target is Map) {
+      target[key(position)] = value;
+      return value;
+    }
+
+    throw StateError('Value does not support indexed assignment.');
+  }
+}

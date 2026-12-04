@@ -121,6 +121,10 @@ class Lexer {
         _addToken(TokenType.semicolon);
         break;
 
+      case ':':
+        _addToken(TokenType.colon);
+        break;
+
       case ',':
         _addToken(TokenType.comma);
         break;

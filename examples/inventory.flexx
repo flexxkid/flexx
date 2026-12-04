@@ -1,0 +1,58 @@
+Flexx {
+
+    let products = [
+        {
+            "name": "Router",
+            "price": 4500,
+            "quantity": 5
+        },
+        {
+            "name": "Network Switch",
+            "price": 8000,
+            "quantity": 3
+        },
+        {
+            "name": "Ethernet Cable",
+            "price": 500,
+            "quantity": 20
+        }
+    ];
+
+    append(products, {
+        "name": "Access Point",
+        "price": 6000,
+        "quantity": 4
+    });
+
+    fn calculateInventory(items) {
+        let total = 0;
+        let index = 0;
+
+        while (index < length(items)) {
+            let product = items[index];
+
+            let value =
+                product["price"] * product["quantity"];
+
+            print product["name"] + ": KES " + value;
+
+            total = total + value;
+            index = index + 1;
+        }
+
+        return total;
+    }
+
+    print "INVENTORY MANAGEMENT";
+    print "====================";
+
+    print "Total inventory value: KES " +
+        calculateInventory(products);
+
+    products[0]["quantity"] = 4;
+
+    print "\nUPDATED INVENTORY";
+
+    print "Total inventory value: KES " +
+        calculateInventory(products);
+}

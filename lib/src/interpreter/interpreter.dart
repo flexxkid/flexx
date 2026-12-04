@@ -1,3 +1,4 @@
+import '../runtime/collections.dart';
 import '../runtime/builtins.dart';
 import '../ast/expression.dart';
 import '../ast/statement.dart';
@@ -126,6 +127,37 @@ class Interpreter {
   }
 
   Object? _evaluate(Expression expression) {
+    if (expression is ListExpression) {
+      return expression.elements.map(_evaluate).toList();
+    }
+
+    if (expression is MapExpression) {
+      final result = <Object?, Object?>{};
+
+      for (var i = 0; i < expression.keys.length; i++) {
+        final key = FlexxCollections.key(_evaluate(expression.keys[i]));
+
+        result[key] = _evaluate(expression.values[i]);
+      }
+
+      return result;
+    }
+
+    if (expression is IndexExpression) {
+      return FlexxCollections.get(
+        _evaluate(expression.target),
+        _evaluate(expression.index),
+      );
+    }
+
+    if (expression is IndexAssignExpression) {
+      return FlexxCollections.set(
+        _evaluate(expression.target),
+        _evaluate(expression.index),
+        _evaluate(expression.value),
+      );
+    }
+
     if (expression is CallExpression) {
       final callee = _evaluate(expression.callee);
 

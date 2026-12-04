@@ -41,6 +41,7 @@ enum TokenType {
   // Delimiters
   semicolon,
   comma,
+  colon,
   dot,
 
   leftParen,

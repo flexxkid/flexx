@@ -165,6 +165,42 @@ class Compiler {
   }
 
   void _compileExpression(Expression expression) {
+    if (expression is ListExpression) {
+      for (final element in expression.elements) {
+        _compileExpression(element);
+      }
+
+      _emit(OpCode.buildList, expression.elements.length);
+      return;
+    }
+
+    if (expression is MapExpression) {
+      for (var i = 0; i < expression.keys.length; i++) {
+        _compileExpression(expression.keys[i]);
+        _compileExpression(expression.values[i]);
+      }
+
+      _emit(OpCode.buildMap, expression.keys.length);
+      return;
+    }
+
+    if (expression is IndexExpression) {
+      _compileExpression(expression.target);
+      _compileExpression(expression.index);
+
+      _emit(OpCode.getIndex);
+      return;
+    }
+
+    if (expression is IndexAssignExpression) {
+      _compileExpression(expression.target);
+      _compileExpression(expression.index);
+      _compileExpression(expression.value);
+
+      _emit(OpCode.setIndex);
+      return;
+    }
+
     if (expression is CallExpression) {
       _compileExpression(expression.callee);
 

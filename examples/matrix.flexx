@@ -1,0 +1,45 @@
+Flexx {
+
+    let first = [
+        [1, 2],
+        [3, 4]
+    ];
+
+    let second = [
+        [5, 6],
+        [7, 8]
+    ];
+
+    fn addMatrices(a, b) {
+        let result = [];
+        let row = 0;
+
+        while (row < length(a)) {
+            let values = [];
+            let column = 0;
+
+            while (column < length(a[row])) {
+                append(
+                    values,
+                    a[row][column] + b[row][column]
+                );
+
+                column = column + 1;
+            }
+
+            append(result, values);
+            row = row + 1;
+        }
+
+        return result;
+    }
+
+    print "FIRST MATRIX";
+    print first;
+
+    print "SECOND MATRIX";
+    print second;
+
+    print "MATRIX ADDITION";
+    print addMatrices(first, second);
+}

@@ -1,3 +1,5 @@
+import 'standard_library.dart';
+
 import 'dart:io';
 
 import 'environment.dart';
@@ -95,10 +97,14 @@ class Builtins {
         if (value is String) return 'string';
         if (value is bool) return 'boolean';
         if (value is FlexxCallable) return 'function';
+        if (value is List) return 'list';
+        if (value is Map) return 'map';
 
         return 'object';
       }),
     ];
+
+    functions.addAll(StandardLibrary.functions());
 
     for (final function in functions) {
       if (!environment.contains(function.name)) {

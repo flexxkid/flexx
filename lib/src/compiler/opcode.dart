@@ -53,4 +53,10 @@ enum OpCode {
   call,
   returnValue,
   positive,
+
+  // Collections
+  buildList,
+  buildMap,
+  getIndex,
+  setIndex,
 }
