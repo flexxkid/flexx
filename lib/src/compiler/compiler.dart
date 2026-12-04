@@ -1,3 +1,4 @@
+import 'function_prototype.dart';
 import '../ast/expression.dart';
 import '../ast/statement.dart';
 import '../token/token_type.dart';
@@ -25,7 +26,63 @@ class Compiler {
     );
   }
 
+  Bytecode compileFunction(List<Statement> statements) {
+    _instructions.clear();
+    _constants.clear();
+
+    for (final statement in statements) {
+      _compileStatement(statement);
+    }
+
+    // Functions without an explicit return produce null.
+    _emitConstant(null);
+    _emit(OpCode.returnValue);
+
+    // Retain the structural bytecode terminator.
+    _emit(OpCode.halt);
+
+    return Bytecode(
+      instructions: List.unmodifiable(_instructions),
+      constants: List.unmodifiable(_constants),
+    );
+  }
+
   void _compileStatement(Statement statement) {
+    if (statement is ConstantDeclaration) {
+      _compileExpression(statement.initializer);
+      _emit(OpCode.defineConstant, statement.name.lexeme);
+      return;
+    }
+
+    if (statement is FunctionDeclaration) {
+      final compiler = Compiler();
+
+      final functionBytecode = compiler.compileFunction(statement.body);
+
+      final prototype = FunctionPrototype(
+        name: statement.name.lexeme,
+        parameters: statement.parameters
+            .map((parameter) => parameter.lexeme)
+            .toList(growable: false),
+        bytecode: functionBytecode,
+      );
+
+      _emit(OpCode.defineFunction, _addConstant(prototype));
+
+      return;
+    }
+
+    if (statement is ReturnStatement) {
+      if (statement.value == null) {
+        _emitConstant(null);
+      } else {
+        _compileExpression(statement.value!);
+      }
+
+      _emit(OpCode.returnValue);
+      return;
+    }
+
     if (statement is VariableDeclaration) {
       _compileExpression(statement.initializer);
       _emit(OpCode.defineGlobal, statement.name.lexeme);
@@ -108,6 +165,17 @@ class Compiler {
   }
 
   void _compileExpression(Expression expression) {
+    if (expression is CallExpression) {
+      _compileExpression(expression.callee);
+
+      for (final argument in expression.arguments) {
+        _compileExpression(argument);
+      }
+
+      _emit(OpCode.call, expression.arguments.length);
+      return;
+    }
+
     if (expression is LiteralExpression) {
       _compileLiteral(expression);
       return;
@@ -146,7 +214,7 @@ class Compiler {
   void _compileLiteral(LiteralExpression expression) {
     final value = expression.value;
 
-    if (value is num || value is String || value is bool) {
+    if (value == null || value is num || value is String || value is bool) {
       final index = _addConstant(value);
       _emit(OpCode.constant, index);
       return;
@@ -164,6 +232,7 @@ class Compiler {
         break;
 
       case TokenType.plus:
+        _emit(OpCode.positive);
         break;
 
       case TokenType.not:

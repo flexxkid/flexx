@@ -1,13 +1,33 @@
+import '../runtime/builtins.dart';
 import '../ast/expression.dart';
 import '../ast/statement.dart';
 import '../runtime/environment.dart';
 import '../token/token_type.dart';
 
+class _ReturnSignal implements Exception {
+  final Object? value;
+
+  const _ReturnSignal(this.value);
+}
+
+class _InterpretedFunction implements FlexxCallable {
+  final FunctionDeclaration declaration;
+  final Environment closure;
+
+  const _InterpretedFunction(this.declaration, this.closure);
+
+  @override
+  String toString() {
+    return '<function \${declaration.name.lexeme}>';
+  }
+}
+
 class Interpreter {
   final Environment environment;
   late Environment _currentEnvironment;
 
-  Interpreter(this.environment) {
+  Interpreter(this.environment, {InputReader? onInput}) {
+    Builtins.install(environment, onInput: onInput);
     _currentEnvironment = environment;
   }
 
@@ -18,6 +38,30 @@ class Interpreter {
   }
 
   void _execute(Statement statement) {
+    if (statement is ConstantDeclaration) {
+      _currentEnvironment.defineConstant(
+        statement.name.lexeme,
+        _evaluate(statement.initializer),
+      );
+
+      return;
+    }
+
+    if (statement is FunctionDeclaration) {
+      _currentEnvironment.define(
+        statement.name.lexeme,
+        _InterpretedFunction(statement, _currentEnvironment),
+      );
+
+      return;
+    }
+
+    if (statement is ReturnStatement) {
+      throw _ReturnSignal(
+        statement.value == null ? null : _evaluate(statement.value!),
+      );
+    }
+
     if (statement is VariableDeclaration) {
       final value = _evaluate(statement.initializer);
 
@@ -82,6 +126,40 @@ class Interpreter {
   }
 
   Object? _evaluate(Expression expression) {
+    if (expression is CallExpression) {
+      final callee = _evaluate(expression.callee);
+
+      final arguments = expression.arguments.map(_evaluate).toList();
+
+      if (callee is NativeFunction) {
+        return callee.invoke(arguments);
+      }
+
+      if (callee is! _InterpretedFunction) {
+        throw StateError('Value is not callable.');
+      }
+
+      final declaration = callee.declaration;
+
+      if (arguments.length != declaration.parameters.length) {
+        throw StateError('Incorrect function argument count.');
+      }
+
+      final local = Environment(enclosing: callee.closure);
+
+      for (var index = 0; index < arguments.length; index++) {
+        local.define(declaration.parameters[index].lexeme, arguments[index]);
+      }
+
+      try {
+        _executeBlock(declaration.body, local);
+      } on _ReturnSignal catch (signal) {
+        return signal.value;
+      }
+
+      return null;
+    }
+
     if (expression is LiteralExpression) {
       return expression.value;
     }

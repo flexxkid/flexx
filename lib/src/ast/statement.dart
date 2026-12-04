@@ -50,3 +50,25 @@ class WhileStatement extends Statement {
 
   const WhileStatement(this.condition, this.body);
 }
+
+class FunctionDeclaration extends Statement {
+  final Token name;
+  final List<Token> parameters;
+  final List<Statement> body;
+
+  const FunctionDeclaration(this.name, this.parameters, this.body);
+}
+
+class ReturnStatement extends Statement {
+  final Token keyword;
+  final Expression? value;
+
+  const ReturnStatement(this.keyword, this.value);
+}
+
+class ConstantDeclaration extends Statement {
+  final Token name;
+  final Expression initializer;
+
+  const ConstantDeclaration(this.name, this.initializer);
+}

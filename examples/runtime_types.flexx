@@ -1,0 +1,21 @@
+Flexx {
+
+    const language = "Flexx";
+    const version = "0.4.0-dev";
+
+    print "Language: " + language;
+    print "Version: " + version;
+
+    print type(10);
+    print type("Hello");
+    print type(true);
+    print type(null);
+
+    print number("25.5") + 4.5;
+    print string(100);
+    print boolean("false");
+
+    print "First line\nSecond line";
+    print "Column A\tColumn B";
+    print "Flexx says \"Hello\"";
+}

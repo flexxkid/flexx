@@ -1,15 +1,30 @@
 class Environment {
   final Environment? enclosing;
+
   final Map<String, Object?> _values = {};
+  final Set<String> _constants = {};
 
   Environment({this.enclosing}) {
     if (enclosing == null) {
-      _values['PI'] = 3.141592653589793;
+      defineConstant('PI', 3.141592653589793);
     }
   }
 
   void define(String name, Object? value) {
+    if (_constants.contains(name)) {
+      throw StateError('Cannot redefine constant "$name".');
+    }
+
     _values[name] = value;
+  }
+
+  void defineConstant(String name, Object? value) {
+    if (_values.containsKey(name)) {
+      throw StateError('Variable "$name" is already defined in this scope.');
+    }
+
+    _values[name] = value;
+    _constants.add(name);
   }
 
   Object? get(String name) {
@@ -26,6 +41,10 @@ class Environment {
 
   void assign(String name, Object? value) {
     if (_values.containsKey(name)) {
+      if (_constants.contains(name)) {
+        throw StateError('Cannot assign to constant "$name".');
+      }
+
       _values[name] = value;
       return;
     }
@@ -36,5 +55,9 @@ class Environment {
     }
 
     throw Exception('Undefined variable "$name".');
+  }
+
+  bool contains(String name) {
+    return _values.containsKey(name) || (enclosing?.contains(name) ?? false);
   }
 }

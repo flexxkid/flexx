@@ -1,8 +1,10 @@
 import '../compiler/bytecode.dart';
 import '../compiler/bytecode_codec.dart';
 import '../compiler/compiler.dart';
+import '../compiler/function_prototype.dart';
 import '../lexer/lexer.dart';
 import '../parser/parser.dart';
+import '../runtime/builtins.dart';
 import '../vm/virtual_machine.dart';
 
 class FlexxEngine {
@@ -27,16 +29,28 @@ class FlexxEngine {
     return const BytecodeCodec().decode(artifact);
   }
 
-  void run(String source, {void Function(Object?)? onPrint}) {
-    execute(compile(source), onPrint: onPrint);
+  void run(
+    String source, {
+    void Function(Object?)? onPrint,
+    InputReader? onInput,
+  }) {
+    execute(compile(source), onPrint: onPrint, onInput: onInput);
   }
 
-  void runArtifact(String artifact, {void Function(Object?)? onPrint}) {
-    execute(load(artifact), onPrint: onPrint);
+  void runArtifact(
+    String artifact, {
+    void Function(Object?)? onPrint,
+    InputReader? onInput,
+  }) {
+    execute(load(artifact), onPrint: onPrint, onInput: onInput);
   }
 
-  void execute(Bytecode bytecode, {void Function(Object?)? onPrint}) {
-    VirtualMachine(onPrint: onPrint).run(bytecode);
+  void execute(
+    Bytecode bytecode, {
+    void Function(Object?)? onPrint,
+    InputReader? onInput,
+  }) {
+    VirtualMachine(onPrint: onPrint, onInput: onInput).run(bytecode);
   }
 
   String inspect(String source) {
@@ -72,7 +86,8 @@ class FlexxEngine {
           .toUpperCase();
 
       buffer.writeln(
-        '$address  ${opcode.padRight(20)} ${instruction.operand ?? ''}',
+        '$address  ${opcode.padRight(20)} '
+        '${instruction.operand ?? ''}',
       );
     }
 
@@ -80,6 +95,15 @@ class FlexxEngine {
     buffer.writeln('Total instructions: ${bytecode.instructions.length}');
 
     buffer.writeln('Total constants: ${bytecode.constants.length}');
+
+    for (final constant in bytecode.constants) {
+      if (constant is FunctionPrototype) {
+        buffer.writeln();
+        buffer.writeln('FUNCTION: ${constant.name}');
+        buffer.writeln('Parameters: ${constant.parameters.join(', ')}');
+        buffer.writeln(inspectBytecode(constant.bytecode));
+      }
+    }
 
     return buffer.toString();
   }

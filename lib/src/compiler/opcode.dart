@@ -46,4 +46,11 @@ enum OpCode {
 
   // Program termination
   halt,
+
+  // Functions and immutable bindings
+  defineFunction,
+  defineConstant,
+  call,
+  returnValue,
+  positive,
 }

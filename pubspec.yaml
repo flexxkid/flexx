@@ -1,7 +1,7 @@
 name: flexx
-description: A starting point for Dart libraries or applications.
-version: 1.0.0
-# repository: https://github.com/my_org/my_repo
+description: Flexx programming language, bytecode compiler and virtual machine.
+version: 0.4.0-dev
+repository: https://github.com/flexxkid/flexx
 
 environment:
   sdk: ^3.13.4

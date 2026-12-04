@@ -1,3 +1,5 @@
+import 'function_prototype.dart';
+
 import 'dart:convert';
 
 import 'bytecode.dart';
@@ -6,7 +8,7 @@ import 'opcode.dart';
 
 class BytecodeCodec {
   static const String magic = 'FLEXX_BYTECODE';
-  static const int formatVersion = 1;
+  static const int formatVersion = 2;
 
   const BytecodeCodec();
 
@@ -16,7 +18,7 @@ class BytecodeCodec {
     return const JsonEncoder.withIndent('  ').convert({
       'magic': magic,
       'version': formatVersion,
-      'constants': bytecode.constants,
+      'constants': bytecode.constants.map(_encodeConstant).toList(),
       'instructions': bytecode.instructions.map((instruction) {
         return {
           'opcode': instruction.opcode.name,
@@ -37,7 +39,7 @@ class BytecodeCodec {
       throw const FormatException('Invalid Flexx bytecode signature.');
     }
 
-    if (document['version'] != formatVersion) {
+    if (document['version'] != 1 && document['version'] != formatVersion) {
       throw FormatException(
         'Unsupported bytecode version: ${document['version']}',
       );
@@ -52,7 +54,7 @@ class BytecodeCodec {
       );
     }
 
-    final constants = List<Object?>.from(rawConstants);
+    final constants = rawConstants.map<Object?>(_decodeConstant).toList();
     final instructions = <Instruction>[];
 
     for (final raw in rawInstructions) {
@@ -82,6 +84,44 @@ class BytecodeCodec {
     return bytecode;
   }
 
+  Object? _encodeConstant(Object? value) {
+    if (value is FunctionPrototype) {
+      return {
+        'kind': 'function',
+        'name': value.name,
+        'parameters': value.parameters,
+        'bytecode': jsonDecode(encode(value.bytecode)),
+      };
+    }
+
+    return value;
+  }
+
+  Object? _decodeConstant(Object? value) {
+    if (value is! Map) {
+      return value;
+    }
+
+    if (value['kind'] != 'function' ||
+        value['name'] is! String ||
+        value['parameters'] is! List ||
+        value['bytecode'] is! Map) {
+      throw const FormatException('Invalid function constant.');
+    }
+
+    final parameters = value['parameters'] as List;
+
+    if (parameters.any((parameter) => parameter is! String)) {
+      throw const FormatException('Invalid function parameters.');
+    }
+
+    return FunctionPrototype(
+      name: value['name'] as String,
+      parameters: List<String>.from(parameters),
+      bytecode: decode(jsonEncode(value['bytecode'])),
+    );
+  }
+
   void validate(Bytecode bytecode) {
     final instructions = bytecode.instructions;
     final constants = bytecode.constants;
@@ -95,6 +135,17 @@ class BytecodeCodec {
     }
 
     for (final constant in constants) {
+      if (constant is FunctionPrototype) {
+        if (constant.name.isEmpty ||
+            constant.parameters.any((name) => name.isEmpty) ||
+            constant.parameters.toSet().length != constant.parameters.length) {
+          throw const FormatException('Invalid function declaration.');
+        }
+
+        validate(constant.bytecode);
+        continue;
+      }
+
       if (constant != null &&
           constant is! String &&
           constant is! bool &&
@@ -112,6 +163,25 @@ class BytecodeCodec {
       final operand = instruction.operand;
 
       switch (instruction.opcode) {
+        case OpCode.defineFunction:
+          if (operand is! int ||
+              operand < 0 ||
+              operand >= constants.length ||
+              constants[operand] is! FunctionPrototype) {
+            throw FormatException(
+              'Invalid function index at instruction $index.',
+            );
+          }
+          break;
+
+        case OpCode.call:
+          if (operand is! int || operand < 0) {
+            throw FormatException(
+              'Invalid argument count at instruction $index.',
+            );
+          }
+          break;
+
         case OpCode.constant:
           if (operand is! int || operand < 0 || operand >= constants.length) {
             throw FormatException(
@@ -130,6 +200,7 @@ class BytecodeCodec {
           }
           break;
 
+        case OpCode.defineConstant:
         case OpCode.defineGlobal:
         case OpCode.getGlobal:
         case OpCode.setGlobal:

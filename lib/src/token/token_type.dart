@@ -6,6 +6,10 @@ enum TokenType {
   ifKeyword,
   elseKeyword,
   whileKeyword,
+  fnKeyword,
+  returnKeyword,
+  constKeyword,
+  nullKeyword,
   // Literals
   identifier,
   number,

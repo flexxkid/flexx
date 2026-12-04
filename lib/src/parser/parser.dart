@@ -7,6 +7,7 @@ import '../token/token_type.dart';
 class Parser {
   final List<Token> tokens;
   int _current = 0;
+  int _functionDepth = 0;
 
   Parser(this.tokens);
 
@@ -32,6 +33,22 @@ class Parser {
   }
 
   Statement _statement() {
+    if (_match(TokenType.fnKeyword)) {
+      return _functionDeclaration();
+    }
+
+    if (_match(TokenType.returnKeyword)) {
+      return _returnStatement();
+    }
+
+    if (_match(TokenType.constKeyword)) {
+      return _constantDeclaration();
+    }
+
+    if (_match(TokenType.leftBrace)) {
+      return BlockStatement(_blockBody());
+    }
+
     if (_match(TokenType.let)) {
       return _variableDeclaration();
     }
@@ -47,6 +64,80 @@ class Parser {
       return _whileStatement();
     }
     return _expressionStatement();
+  }
+
+  List<Statement> _blockBody() {
+    final statements = <Statement>[];
+
+    while (!_check(TokenType.rightBrace) && !_isAtEnd()) {
+      statements.add(_statement());
+    }
+
+    _consume(TokenType.rightBrace, 'Expected "}" after block.');
+
+    return statements;
+  }
+
+  Statement _functionDeclaration() {
+    final name = _consume(TokenType.identifier, 'Expected function name.');
+
+    _consume(TokenType.leftParen, 'Expected "(" after function name.');
+
+    final parameters = <Token>[];
+    final names = <String>{};
+
+    if (!_check(TokenType.rightParen)) {
+      do {
+        final parameter = _consume(
+          TokenType.identifier,
+          'Expected parameter name.',
+        );
+
+        if (!names.add(parameter.lexeme)) {
+          throw _error(parameter, 'Duplicate function parameter.');
+        }
+
+        parameters.add(parameter);
+      } while (_match(TokenType.comma));
+    }
+
+    _consume(TokenType.rightParen, 'Expected ")" after parameters.');
+
+    _consume(TokenType.leftBrace, 'Expected "{" before function body.');
+
+    _functionDepth++;
+
+    try {
+      return FunctionDeclaration(name, parameters, _blockBody());
+    } finally {
+      _functionDepth--;
+    }
+  }
+
+  Statement _returnStatement() {
+    final keyword = _previous();
+
+    if (_functionDepth == 0) {
+      throw _error(keyword, 'Return is only allowed inside a function.');
+    }
+
+    final value = _check(TokenType.semicolon) ? null : _expression();
+
+    _consume(TokenType.semicolon, 'Expected ";" after return.');
+
+    return ReturnStatement(keyword, value);
+  }
+
+  Statement _constantDeclaration() {
+    final name = _consume(TokenType.identifier, 'Expected constant name.');
+
+    _consume(TokenType.assign, 'Expected "=" after constant name.');
+
+    final initializer = _expression();
+
+    _consume(TokenType.semicolon, 'Expected ";" after constant declaration.');
+
+    return ConstantDeclaration(name, initializer);
   }
 
   Statement _ifStatement() {
@@ -249,10 +340,37 @@ class Parser {
       return UnaryExpression(operator, right);
     }
 
-    return _primary();
+    return _call();
+  }
+
+  Expression _call() {
+    var expression = _primary();
+
+    while (_match(TokenType.leftParen)) {
+      final arguments = <Expression>[];
+
+      if (!_check(TokenType.rightParen)) {
+        do {
+          arguments.add(_expression());
+        } while (_match(TokenType.comma));
+      }
+
+      final closingParen = _consume(
+        TokenType.rightParen,
+        'Expected ")" after arguments.',
+      );
+
+      expression = CallExpression(expression, closingParen, arguments);
+    }
+
+    return expression;
   }
 
   Expression _primary() {
+    if (_match(TokenType.nullKeyword)) {
+      return const LiteralExpression(null);
+    }
+
     if (_match(TokenType.number)) {
       return LiteralExpression(_previous().literal);
     }

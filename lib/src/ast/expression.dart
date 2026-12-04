@@ -43,3 +43,11 @@ class AssignExpression extends Expression {
 
   const AssignExpression(this.name, this.value);
 }
+
+class CallExpression extends Expression {
+  final Expression callee;
+  final Token closingParen;
+  final List<Expression> arguments;
+
+  const CallExpression(this.callee, this.closingParen, this.arguments);
+}

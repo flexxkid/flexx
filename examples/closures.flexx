@@ -1,0 +1,22 @@
+Flexx {
+
+    fn createCounter(start) {
+        let count = start;
+
+        fn increment() {
+            count = count + 1;
+            return count;
+        }
+
+        return increment;
+    }
+
+    let first = createCounter(0);
+    let second = createCounter(100);
+
+    print first();
+    print first();
+    print second();
+    print first();
+    print second();
+}

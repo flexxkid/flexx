@@ -5,9 +5,11 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL_DIR="${HOME}/.local/bin"
 
-if [[ ! -x "$PROJECT_DIR/dist/flexx" ]]; then
-    bash "$PROJECT_DIR/scripts/build_compiler.sh"
-fi
+echo "========== BUILDING CURRENT COMPILER =========="
+
+bash "$PROJECT_DIR/scripts/build_compiler.sh"
+
+echo "========== INSTALLING COMPILER =========="
 
 mkdir -p "$INSTALL_DIR"
 
@@ -17,6 +19,8 @@ install -m 755 \
 
 echo "Flexx installed at $INSTALL_DIR/flexx"
 
+echo "========== INSTALLED VERSION =========="
+
 "$INSTALL_DIR/flexx" --version
 
 case ":$PATH:" in
@@ -24,7 +28,6 @@ case ":$PATH:" in
         echo "Flexx is available through PATH."
         ;;
     *)
-        echo "Add the following directory to PATH:"
-        echo "$INSTALL_DIR"
+        echo "Add $INSTALL_DIR to PATH."
         ;;
 esac

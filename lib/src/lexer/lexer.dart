@@ -22,6 +22,10 @@ class Lexer {
     'Flexx': TokenType.flexx,
     'print': TokenType.print,
     'let': TokenType.let,
+    'fn': TokenType.fnKeyword,
+    'return': TokenType.returnKeyword,
+    'const': TokenType.constKeyword,
+    'null': TokenType.nullKeyword,
     'if': TokenType.ifKeyword,
     'else': TokenType.elseKeyword,
     'while': TokenType.whileKeyword,
@@ -191,8 +195,41 @@ class Lexer {
   }
 
   void _string() {
+    final value = StringBuffer();
+
     while (!_isAtEnd() && _peek() != '"') {
-      _advance();
+      final character = _advance();
+
+      if (character != '\\') {
+        value.write(character);
+        continue;
+      }
+
+      if (_isAtEnd()) {
+        _error('Unterminated string.', code: 'FLX1003');
+      }
+
+      final escaped = _advance();
+
+      switch (escaped) {
+        case 'n':
+          value.write('\n');
+          break;
+        case 't':
+          value.write('\t');
+          break;
+        case 'r':
+          value.write('\r');
+          break;
+        case '"':
+          value.write('"');
+          break;
+        case '\\':
+          value.write('\\');
+          break;
+        default:
+          _error('Invalid escape sequence: \\$escaped', code: 'FLX1004');
+      }
     }
 
     if (_isAtEnd()) {
@@ -201,9 +238,7 @@ class Lexer {
 
     _advance();
 
-    final value = source.substring(_start + 1, _current - 1);
-
-    _addToken(TokenType.string, value);
+    _addToken(TokenType.string, value.toString());
   }
 
   void _number() {

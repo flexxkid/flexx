@@ -1,0 +1,32 @@
+Flexx {
+
+    fn circleArea(radius) {
+        return PI * radius * radius;
+    }
+
+    fn rectangleArea(length, width) {
+        return length * width;
+    }
+
+    fn triangleArea(base, height) {
+        return base * height / 2;
+    }
+
+    print "FLEXX INTERACTIVE AREA CALCULATOR";
+    print "================================";
+
+    let radius = number(input("Enter circle radius: "));
+    print "Circle area: " + circleArea(radius);
+
+    let length = number(input("Enter rectangle length: "));
+    let width = number(input("Enter rectangle width: "));
+
+    print "Rectangle area: " + rectangleArea(length, width);
+
+    let base = number(input("Enter triangle base: "));
+    let height = number(input("Enter triangle height: "));
+
+    print "Triangle area: " + triangleArea(base, height);
+
+    print "\nCALCULATIONS COMPLETE";
+}
