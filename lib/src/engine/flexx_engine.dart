@@ -1,4 +1,5 @@
 import '../compiler/bytecode.dart';
+import '../compiler/bytecode_codec.dart';
 import '../compiler/compiler.dart';
 import '../lexer/lexer.dart';
 import '../parser/parser.dart';
@@ -18,10 +19,20 @@ class FlexxEngine {
     compile(source);
   }
 
-  void run(String source, {void Function(Object?)? onPrint}) {
-    final bytecode = compile(source);
+  String build(String source) {
+    return const BytecodeCodec().encode(compile(source));
+  }
 
-    execute(bytecode, onPrint: onPrint);
+  Bytecode load(String artifact) {
+    return const BytecodeCodec().decode(artifact);
+  }
+
+  void run(String source, {void Function(Object?)? onPrint}) {
+    execute(compile(source), onPrint: onPrint);
+  }
+
+  void runArtifact(String artifact, {void Function(Object?)? onPrint}) {
+    execute(load(artifact), onPrint: onPrint);
   }
 
   void execute(Bytecode bytecode, {void Function(Object?)? onPrint}) {
@@ -29,7 +40,14 @@ class FlexxEngine {
   }
 
   String inspect(String source) {
-    final bytecode = compile(source);
+    return inspectBytecode(compile(source));
+  }
+
+  String inspectArtifact(String artifact) {
+    return inspectBytecode(load(artifact));
+  }
+
+  String inspectBytecode(Bytecode bytecode) {
     final buffer = StringBuffer();
 
     buffer.writeln('FLEXX BYTECODE');
@@ -47,12 +65,15 @@ class FlexxEngine {
 
     for (var index = 0; index < bytecode.instructions.length; index++) {
       final instruction = bytecode.instructions[index];
-
       final address = index.toString().padLeft(4, '0');
-      final opcode = instruction.opcode.name.toUpperCase();
-      final operand = instruction.operand;
 
-      buffer.writeln('$address  ${opcode.padRight(20)} ${operand ?? ''}');
+      final opcode = instruction.opcode.name
+          .replaceAllMapped(RegExp(r'[A-Z]'), (match) => '_${match.group(0)}')
+          .toUpperCase();
+
+      buffer.writeln(
+        '$address  ${opcode.padRight(20)} ${instruction.operand ?? ''}',
+      );
     }
 
     buffer.writeln();

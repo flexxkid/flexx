@@ -21,3 +21,5 @@ export 'src/token/token_type.dart';
 export 'src/vm/virtual_machine.dart';
 
 export 'src/engine/flexx_engine.dart';
+
+export 'src/compiler/bytecode_codec.dart';

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 
+set -e
+
 SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
 PROJECT_DIR="$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)"
 
-cd "$PROJECT_DIR" || exit 1
-
-exec dart run bin/flexx.dart "$@"
+exec dart \
+    --packages="$PROJECT_DIR/.dart_tool/package_config.json" \
+    "$PROJECT_DIR/bin/flexx.dart" \
+    "$@"
