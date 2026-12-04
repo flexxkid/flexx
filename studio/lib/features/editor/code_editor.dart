@@ -1,0 +1,180 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/models/editor_document.dart';
+import '../../core/theme/studio_theme.dart';
+
+class CodeEditor extends StatelessWidget {
+  final EditorDocument document;
+
+  const CodeEditor({super.key, required this.document});
+
+  @override
+  Widget build(BuildContext context) {
+    const fontSize = 14.0;
+    const lineHeight = 21.0;
+
+    return ColoredBox(
+      color: StudioTheme.editor(context),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: 54,
+                child: ClipRect(
+                  child: AnimatedBuilder(
+                    animation: Listenable.merge([
+                      document.controller,
+                      document.scrollController,
+                    ]),
+                    builder: (context, child) {
+                      final offset = document.scrollController.hasClients
+                          ? document.scrollController.offset
+                          : 0.0;
+
+                      return CustomPaint(
+                        painter: _LineNumberPainter(
+                          lineCount: document.lineCount,
+                          currentLine: document.line,
+                          scrollOffset: offset,
+                          lineHeight: lineHeight,
+                          color: StudioTheme.muted(context),
+                          activeColor: StudioTheme.accent,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              VerticalDivider(width: 1, color: Theme.of(context).dividerColor),
+              Expanded(
+                child: CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.tab): () {
+                      final controller = document.controller;
+                      final selection = controller.selection;
+
+                      if (!selection.isValid) return;
+
+                      final updated = controller.text.replaceRange(
+                        selection.start,
+                        selection.end,
+                        '    ',
+                      );
+
+                      controller.value = TextEditingValue(
+                        text: updated,
+                        selection: TextSelection.collapsed(
+                          offset: selection.start + 4,
+                        ),
+                      );
+                    },
+                  },
+                  child: TextField(
+                    key: ValueKey('editor:${document.path}'),
+                    controller: document.controller,
+                    scrollController: document.scrollController,
+                    expands: true,
+                    maxLines: null,
+                    minLines: null,
+                    keyboardType: TextInputType.multiline,
+                    textAlignVertical: TextAlignVertical.top,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    smartQuotesType: SmartQuotesType.disabled,
+                    smartDashesType: SmartDashesType.disabled,
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: fontSize,
+                      height: 1.5,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                    strutStyle: const StrutStyle(
+                      fontFamily: 'monospace',
+                      fontSize: fontSize,
+                      height: 1.5,
+                      forceStrutHeight: true,
+                    ),
+                    decoration: const InputDecoration(
+                      isCollapsed: true,
+                      contentPadding: EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      border: InputBorder.none,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _LineNumberPainter extends CustomPainter {
+  final int lineCount;
+  final int currentLine;
+  final double scrollOffset;
+  final double lineHeight;
+  final Color color;
+  final Color activeColor;
+
+  const _LineNumberPainter({
+    required this.lineCount,
+    required this.currentLine,
+    required this.scrollOffset,
+    required this.lineHeight,
+    required this.color,
+    required this.activeColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final first = (scrollOffset / lineHeight)
+        .floor()
+        .clamp(0, lineCount)
+        .toInt();
+
+    final last = (first + size.height / lineHeight + 2)
+        .ceil()
+        .clamp(0, lineCount)
+        .toInt();
+
+    for (var index = first; index < last; index++) {
+      final number = index + 1;
+
+      final painter = TextPainter(
+        text: TextSpan(
+          text: '$number',
+          style: TextStyle(
+            fontFamily: 'monospace',
+            fontSize: 12,
+            color: number == currentLine ? activeColor : color,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+      painter.paint(
+        canvas,
+        Offset(
+          size.width - painter.width - 12,
+          12 + index * lineHeight - scrollOffset,
+        ),
+      );
+
+      painter.dispose();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LineNumberPainter oldDelegate) {
+    return oldDelegate.lineCount != lineCount ||
+        oldDelegate.currentLine != currentLine ||
+        oldDelegate.scrollOffset != scrollOffset ||
+        oldDelegate.color != color ||
+        oldDelegate.activeColor != activeColor;
+  }
+}

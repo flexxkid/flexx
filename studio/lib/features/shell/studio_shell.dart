@@ -1,0 +1,1250 @@
+import '../../core/models/compiler_diagnostic.dart';
+import '../compiler/output_panel.dart';
+import '../diagnostics/problems_panel.dart';
+import '../terminal/studio_terminal.dart';
+
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/models/editor_document.dart';
+import '../../core/services/compiler_service.dart';
+import '../../core/services/workspace_service.dart';
+import '../../core/theme/studio_theme.dart';
+import '../editor/code_editor.dart';
+import '../editor/editor_tabs.dart';
+import '../explorer/file_explorer.dart';
+
+enum _CloseDecision { save, discard, cancel }
+
+class StudioShell extends StatefulWidget {
+  final VoidCallback onToggleTheme;
+  final bool detectCompiler;
+
+  const StudioShell({
+    super.key,
+    required this.onToggleTheme,
+    this.detectCompiler = true,
+  });
+
+  @override
+  State<StudioShell> createState() => _StudioShellState();
+}
+
+class _StudioShellState extends State<StudioShell> {
+  final List<EditorDocument> _documents = [];
+
+  final CompilerSession _compilerSession = CompilerSession();
+
+  List<CompilerDiagnostic> _diagnostics = [];
+
+  String _output = '';
+  String _bytecode = '';
+  String _operationStatus = 'Ready';
+
+  bool _executing = false;
+  bool _acceptingInput = false;
+  bool _checked = false;
+
+  EditorDocument? _active;
+
+  String? _workspace;
+  String _compiler = 'Detecting compiler...';
+
+  bool _showExplorer = true;
+  bool _showPanel = true;
+
+  double _explorerWidth = 250;
+  double _panelHeight = 185;
+
+  int _revision = 0;
+  int _panelIndex = 0;
+
+  final List<String> _messages = [
+    'Flexx Studio initialized.',
+    'Open a workspace to begin development.',
+  ];
+
+  static const _panels = ['TERMINAL', 'OUTPUT', 'PROBLEMS', 'BYTECODE'];
+
+  @override
+  void initState() {
+    super.initState();
+
+    if (widget.detectCompiler) {
+      _detectCompiler();
+    } else {
+      _compiler = 'Compiler detection disabled';
+    }
+  }
+
+  Future<void> _detectCompiler() async {
+    final version = await CompilerService.detect();
+
+    if (!mounted) return;
+
+    setState(() {
+      _compiler = version ?? 'Compiler not found';
+      _messages.add(
+        version == null
+            ? 'Compiler not found. Install Flexx before running programs.'
+            : '$version detected successfully.',
+      );
+    });
+  }
+
+  void _changed() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _message(String message) {
+    if (!mounted) return;
+
+    setState(() {
+      _messages.add(message);
+    });
+  }
+
+  void _error(Object error) {
+    _message('Error: $error');
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(error.toString())));
+  }
+
+  Future<String?> _prompt({
+    required String title,
+    required String label,
+    String initial = '',
+  }) async {
+    final controller = TextEditingController(text: initial);
+
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (dialogContext) {
+          void submit() {
+            Navigator.pop(dialogContext, controller.text.trim());
+          }
+
+          return AlertDialog(
+            title: Text(title),
+            content: SizedBox(
+              width: 520,
+              child: TextField(
+                controller: controller,
+                autofocus: true,
+                onSubmitted: (_) => submit(),
+                decoration: InputDecoration(
+                  labelText: label,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(onPressed: submit, child: const Text('Confirm')),
+            ],
+          );
+        },
+      );
+    } finally {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        controller.dispose();
+      });
+    }
+  }
+
+  Future<void> _openWorkspace() async {
+    final path = await _prompt(
+      title: 'Open workspace',
+      label: 'Folder path',
+      initial: _workspace ?? Platform.environment['HOME'] ?? '',
+    );
+
+    if (path == null || path.isEmpty || !mounted) return;
+
+    try {
+      final expanded =
+          path.startsWith('~/') && Platform.environment['HOME'] != null
+          ? '${Platform.environment['HOME']}/${path.substring(2)}'
+          : path;
+
+      final directory = Directory(expanded);
+
+      if (!await directory.exists()) {
+        throw StateError('Directory does not exist: $expanded');
+      }
+
+      final canonical = await directory.resolveSymbolicLinks();
+
+      if (!mounted) return;
+
+      setState(() {
+        _workspace = canonical;
+        _showExplorer = true;
+        _revision++;
+        _messages.add('Workspace opened: $canonical');
+      });
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<void> _openFilePrompt() async {
+    final path = await _prompt(
+      title: 'Open file',
+      label: 'File path',
+      initial: _workspace == null ? '' : '$_workspace/',
+    );
+
+    if (path != null && path.isNotEmpty) {
+      await _openFile(path);
+    }
+  }
+
+  Future<void> _openFile(String path) async {
+    try {
+      final file = File(path);
+
+      if (!await file.exists()) {
+        throw StateError('File does not exist: $path');
+      }
+
+      final canonical = await file.resolveSymbolicLinks();
+
+      if (!mounted) return;
+
+      for (final document in _documents) {
+        if (document.path == canonical) {
+          setState(() {
+            _active = document;
+          });
+
+          return;
+        }
+      }
+
+      if (await file.length() > 5 * 1024 * 1024) {
+        throw StateError(
+          'Files larger than 5 MB are not supported by this editor.',
+        );
+      }
+
+      final content = await file.readAsString();
+
+      if (!mounted) return;
+
+      final document = EditorDocument(path: canonical, content: content);
+
+      document.controller.addListener(_changed);
+
+      setState(() {
+        _documents.add(document);
+        _active = document;
+      });
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<void> _newFile([String? directory]) async {
+    final destination = directory ?? _workspace;
+
+    if (destination == null) {
+      await _openWorkspace();
+      return;
+    }
+
+    final name = await _prompt(
+      title: 'Create new file',
+      label: 'File name',
+      initial: 'main.flexx',
+    );
+
+    if (name == null || name.isEmpty || !mounted) return;
+
+    try {
+      final file = WorkspaceService.createFile(destination, name);
+
+      setState(() {
+        _revision++;
+      });
+
+      await _openFile(file.path);
+
+      _message('Created: ${file.path}');
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<void> _newFolder(String directory) async {
+    final name = await _prompt(
+      title: 'Create new folder',
+      label: 'Folder name',
+    );
+
+    if (name == null || name.isEmpty || !mounted) return;
+
+    try {
+      final folder = WorkspaceService.createFolder(directory, name);
+
+      setState(() {
+        _revision++;
+      });
+
+      _message('Created: ${folder.path}');
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<bool> _saveDocument(EditorDocument document) async {
+    try {
+      await document.save();
+
+      if (mounted) {
+        setState(() {
+          _messages.add('Saved: ${document.name}');
+        });
+      }
+
+      return true;
+    } catch (error) {
+      _error(error);
+      return false;
+    }
+  }
+
+  Future<void> _saveActive() async {
+    final document = _active;
+
+    if (document != null) {
+      await _saveDocument(document);
+    }
+  }
+
+  Future<void> _saveAll() async {
+    for (final document in List.of(_documents)) {
+      if (document.isDirty) {
+        if (!await _saveDocument(document)) return;
+      }
+    }
+  }
+
+  Future<void> _closeDocument(EditorDocument document) async {
+    if (document.isDirty) {
+      final decision = await showDialog<_CloseDecision>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Unsaved changes'),
+          content: Text('Save changes to ${document.name} before closing?'),
+          actions: [
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _CloseDecision.cancel),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _CloseDecision.discard),
+              child: const Text('Discard'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _CloseDecision.save),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      );
+
+      if (decision == null || decision == _CloseDecision.cancel) {
+        return;
+      }
+
+      if (decision == _CloseDecision.save && !await _saveDocument(document)) {
+        return;
+      }
+    }
+
+    if (!mounted || !_documents.contains(document)) return;
+
+    final index = _documents.indexOf(document);
+
+    setState(() {
+      _documents.remove(document);
+
+      if (identical(_active, document)) {
+        _active = _documents.isEmpty
+            ? null
+            : _documents[index.clamp(0, _documents.length - 1).toInt()];
+      }
+    });
+
+    document.controller.removeListener(_changed);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      document.dispose();
+    });
+  }
+
+  void _closeActive() {
+    final document = _active;
+
+    if (document != null) {
+      _closeDocument(document);
+    }
+  }
+
+  bool get _canCompile {
+    final document = _active;
+
+    return !_executing &&
+        document != null &&
+        (document.name.endsWith('.flexx') || document.name.endsWith('.fxb'));
+  }
+
+  void _appendOutput(String text) {
+    if (!mounted) return;
+
+    setState(() {
+      _output += text;
+
+      // Bound the retained process output.
+      if (_output.length > 500000) {
+        _output = _output.substring(_output.length - 500000);
+      }
+    });
+  }
+
+  Future<bool> _saveForExecution() async {
+    for (final document in List.of(_documents)) {
+      if (document.isDirty) {
+        if (!await _saveDocument(document)) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  Future<void> _compilerOperation(String command) async {
+    if (!_canCompile) return;
+
+    final document = _active!;
+
+    setState(() {
+      _executing = true;
+      _acceptingInput = false;
+      _showPanel = true;
+      _panelIndex = 1;
+      _operationStatus = 'Preparing $command...';
+      _output = '';
+    });
+
+    try {
+      if (!await _saveForExecution() || !mounted) {
+        return;
+      }
+
+      final directory = File(document.path).parent.path;
+
+      final isArtifact = document.path.endsWith('.fxb');
+
+      if (command == 'build' && isArtifact) {
+        throw StateError('Build requires a Flexx source file.');
+      }
+
+      if (command != 'inspect') {
+        final diagnosticBuffer = StringBuffer();
+        final diagnosticErrors = StringBuffer();
+
+        final checkStatus = await _compilerSession.execute(
+          arguments: ['check', document.path, '--json'],
+          workingDirectory: directory,
+          onOutput: diagnosticBuffer.write,
+          onError: diagnosticErrors.write,
+        );
+
+        if (!mounted) return;
+
+        if (_compilerSession.wasStopped) {
+          setState(() {
+            _operationStatus = 'Stopped';
+          });
+
+          return;
+        }
+
+        final diagnostics = CompilerDiagnostic.parse(
+          diagnosticBuffer.toString(),
+        );
+
+        setState(() {
+          _diagnostics = diagnostics;
+          _checked = checkStatus == 0;
+        });
+
+        if (checkStatus != 0) {
+          setState(() {
+            _panelIndex = 2;
+            _operationStatus = 'Validation failed';
+          });
+
+          _appendOutput(
+            'Compiler validation failed.\n'
+            '${diagnosticErrors.toString()}',
+          );
+
+          return;
+        }
+      }
+
+      if (command == 'check') {
+        setState(() {
+          _operationStatus = 'Validation successful';
+          _panelIndex = 2;
+        });
+
+        return;
+      }
+
+      final arguments = <String>[command, document.path];
+
+      if (command == 'build') {
+        final buildDirectory = Directory('${_workspace ?? directory}/build');
+
+        await buildDirectory.create(recursive: true);
+
+        final outputName = document.name.replaceFirst(
+          RegExp(r'\.flexx$'),
+          '.fxb',
+        );
+
+        arguments.addAll(['-o', '${buildDirectory.path}/$outputName']);
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _operationStatus = command == 'run' ? 'Running' : 'Executing $command';
+
+        _acceptingInput = command == 'run';
+      });
+
+      _appendOutput('\$ flexx ${arguments.join(' ')}\n\n');
+
+      final inspection = StringBuffer();
+
+      final status = await _compilerSession.execute(
+        arguments: arguments,
+        workingDirectory: directory,
+        onOutput: (text) {
+          inspection.write(text);
+          _appendOutput(text);
+        },
+        onError: _appendOutput,
+      );
+
+      if (!mounted) return;
+
+      final stopped = _compilerSession.wasStopped;
+
+      _appendOutput('\n[Process exited with code $status]\n');
+
+      setState(() {
+        _operationStatus = stopped
+            ? 'Stopped'
+            : status == 0
+            ? 'Successful'
+            : 'Failed ($status)';
+
+        if (command == 'inspect' && status == 0) {
+          _bytecode = inspection.toString();
+          _panelIndex = 3;
+        }
+
+        if (command == 'build' && status == 0) {
+          _revision++;
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      _appendOutput('\nError: $error\n');
+
+      setState(() {
+        _operationStatus = 'Failed';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _executing = false;
+          _acceptingInput = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _stopExecution() async {
+    await _compilerSession.stop();
+  }
+
+  void _sendProgramInput(String text) {
+    try {
+      _compilerSession.sendInput(text);
+      _appendOutput('$text\n');
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<void> _selectDiagnostic(CompilerDiagnostic diagnostic) async {
+    if (diagnostic.file.isEmpty) return;
+
+    await _openFile(diagnostic.file);
+
+    final document = _active;
+
+    if (!mounted || document == null) return;
+
+    final lines = document.controller.text.split('\n');
+
+    final line = diagnostic.line.clamp(1, lines.length).toInt();
+
+    var offset = 0;
+
+    for (var index = 0; index < line - 1; index++) {
+      offset += lines[index].length + 1;
+    }
+
+    offset += (diagnostic.column - 1).clamp(0, lines[line - 1].length).toInt();
+
+    document.controller.selection = TextSelection.collapsed(offset: offset);
+  }
+
+  Widget _toolbar() {
+    return SizedBox(
+      height: 55,
+      child: ColoredBox(
+        color: StudioTheme.panel(context),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              const SizedBox(width: 14),
+              Container(
+                width: 31,
+                height: 31,
+                decoration: BoxDecoration(
+                  color: StudioTheme.accent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.code, color: Colors.white, size: 20),
+              ),
+              const SizedBox(width: 10),
+              const Text(
+                'Flexx Studio',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+              ),
+              const SizedBox(width: 18),
+              PopupMenuButton<String>(
+                tooltip: 'File operations',
+                child: const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Text('File'),
+                ),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'workspace':
+                      _openWorkspace();
+                      break;
+                    case 'open':
+                      _openFilePrompt();
+                      break;
+                    case 'new':
+                      _newFile();
+                      break;
+                    case 'save':
+                      _saveActive();
+                      break;
+                    case 'saveAll':
+                      _saveAll();
+                      break;
+                    case 'close':
+                      _closeActive();
+                      break;
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'workspace',
+                    child: Text('Open workspace   Ctrl+Shift+O'),
+                  ),
+                  PopupMenuItem(
+                    value: 'open',
+                    child: Text('Open file   Ctrl+O'),
+                  ),
+                  PopupMenuItem(value: 'new', child: Text('New file   Ctrl+N')),
+                  PopupMenuDivider(),
+                  PopupMenuItem(value: 'save', child: Text('Save   Ctrl+S')),
+                  PopupMenuItem(
+                    value: 'saveAll',
+                    child: Text('Save all   Ctrl+Shift+S'),
+                  ),
+                  PopupMenuItem(
+                    value: 'close',
+                    child: Text('Close tab   Ctrl+W'),
+                  ),
+                ],
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'View options',
+                child: const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Text('View'),
+                ),
+                onSelected: (value) {
+                  setState(() {
+                    if (value == 'explorer') {
+                      _showExplorer = !_showExplorer;
+                    } else {
+                      _showPanel = !_showPanel;
+                    }
+                  });
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'explorer',
+                    child: Text('Toggle explorer'),
+                  ),
+                  PopupMenuItem(
+                    value: 'panel',
+                    child: Text('Toggle bottom panel'),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 12),
+              const VerticalDivider(indent: 12, endIndent: 12),
+              IconButton(
+                tooltip: 'Save file',
+                onPressed: _active == null ? null : _saveActive,
+                icon: const Icon(Icons.save_outlined, size: 19),
+              ),
+              const SizedBox(width: 10),
+              TextButton.icon(
+                onPressed: _canCompile ? () => _compilerOperation('run') : null,
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Run'),
+              ),
+              TextButton.icon(
+                onPressed: _canCompile
+                    ? () => _compilerOperation('build')
+                    : null,
+                icon: const Icon(Icons.build_outlined, size: 18),
+                label: const Text('Build'),
+              ),
+              TextButton.icon(
+                onPressed: _executing ? _stopExecution : null,
+                icon: const Icon(Icons.stop_rounded),
+                label: const Text('Stop'),
+              ),
+              TextButton.icon(
+                onPressed: _canCompile
+                    ? () => _compilerOperation('check')
+                    : null,
+                icon: const Icon(Icons.rule, size: 18),
+                label: const Text('Check'),
+              ),
+              TextButton.icon(
+                onPressed: _canCompile
+                    ? () => _compilerOperation('inspect')
+                    : null,
+                icon: const Icon(Icons.memory, size: 18),
+                label: const Text('Inspect'),
+              ),
+              const SizedBox(width: 12),
+              const VerticalDivider(indent: 12, endIndent: 12),
+              IconButton(
+                tooltip: 'Switch theme',
+                onPressed: widget.onToggleTheme,
+                icon: Icon(
+                  Theme.of(context).brightness == Brightness.dark
+                      ? Icons.light_mode_outlined
+                      : Icons.dark_mode_outlined,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _activityBar() {
+    return SizedBox(
+      width: 48,
+      child: ColoredBox(
+        color: StudioTheme.panel(context),
+        child: Column(
+          children: [
+            const SizedBox(height: 8),
+            IconButton(
+              tooltip: 'Explorer',
+              color: _showExplorer
+                  ? StudioTheme.accent
+                  : StudioTheme.muted(context),
+              onPressed: () {
+                setState(() {
+                  _showExplorer = !_showExplorer;
+                });
+              },
+              icon: const Icon(Icons.file_copy_outlined),
+            ),
+            IconButton(
+              tooltip: 'Open workspace',
+              onPressed: _openWorkspace,
+              icon: const Icon(Icons.folder_open_outlined),
+            ),
+            IconButton(
+              tooltip: 'Toggle bottom panel',
+              onPressed: () {
+                setState(() {
+                  _showPanel = !_showPanel;
+                });
+              },
+              icon: const Icon(Icons.terminal),
+            ),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Switch theme',
+              onPressed: widget.onToggleTheme,
+              icon: const Icon(Icons.contrast),
+            ),
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _welcome() {
+    return ColoredBox(
+      color: StudioTheme.editor(context),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(30),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.code_rounded,
+                size: 76,
+                color: StudioTheme.accent.withValues(alpha: 0.75),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'Flexx Studio',
+                style: TextStyle(
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -1.0,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'The development environment for Flexx.',
+                style: TextStyle(color: StudioTheme.muted(context)),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 30),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _openWorkspace,
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('Open workspace'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _openFilePrompt,
+                    icon: const Icon(Icons.description_outlined),
+                    label: const Text('Open file'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _newFile(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('New file'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 28),
+              Text(
+                _compiler,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  color: StudioTheme.accent,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Ctrl+O to open a file  •  Ctrl+S to save',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: StudioTheme.muted(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bottomPanel() {
+    return ColoredBox(
+      color: StudioTheme.panel(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 39,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (var index = 0; index < _panels.length; index++)
+                        InkWell(
+                          onTap: () {
+                            setState(() {
+                              _panelIndex = index;
+                            });
+                          },
+                          child: Container(
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: _panelIndex == index
+                                      ? StudioTheme.accent
+                                      : Colors.transparent,
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                            child: Text(
+                              _panels[index],
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: _panelIndex == index
+                                    ? StudioTheme.accent
+                                    : StudioTheme.muted(context),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close bottom panel',
+                  onPressed: () {
+                    setState(() {
+                      _showPanel = false;
+                    });
+                  },
+                  icon: const Icon(Icons.close, size: 16),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: IndexedStack(
+              index: _panelIndex,
+              children: [
+                if (widget.detectCompiler)
+                  StudioTerminal(
+                    key: ValueKey('terminal:$_workspace'),
+                    workspace: _workspace,
+                  )
+                else
+                  const Center(child: Text('Terminal disabled for testing')),
+                OutputPanel(
+                  output: _output.isEmpty ? _messages.join('\\n') : _output,
+                  running: _acceptingInput,
+                  onClear: () {
+                    setState(() {
+                      _output = '';
+                      _messages.clear();
+                    });
+                  },
+                  onInput: _sendProgramInput,
+                ),
+                ProblemsPanel(
+                  diagnostics: _diagnostics,
+                  checked: _checked,
+                  onSelect: _selectDiagnostic,
+                ),
+                SelectionArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      _bytecode.isEmpty
+                          ? 'Use Inspect to view bytecode.'
+                          : _bytecode,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusBar() {
+    final document = _active;
+
+    return Container(
+      height: 27,
+      color: StudioTheme.panel(context),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              _compiler,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11, color: StudioTheme.accent),
+            ),
+          ),
+          const Spacer(),
+          Text(_operationStatus, style: const TextStyle(fontSize: 11)),
+          const SizedBox(width: 14),
+          if (document != null) ...[
+            Text(
+              'Ln ${document.line}, Col ${document.column}',
+              style: const TextStyle(fontSize: 11),
+            ),
+            const SizedBox(width: 18),
+            const Text('UTF-8', style: TextStyle(fontSize: 11)),
+            const SizedBox(width: 18),
+            Text(
+              document.name.endsWith('.flexx') ? 'Flexx' : 'Plain text',
+              style: const TextStyle(fontSize: 11),
+            ),
+            const SizedBox(width: 18),
+          ],
+          const Text('Studio 0.2.0-dev', style: TextStyle(fontSize: 11)),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f5): () =>
+            _compilerOperation('run'),
+        const SingleActivator(LogicalKeyboardKey.f5, shift: true):
+            _stopExecution,
+        const SingleActivator(LogicalKeyboardKey.f7): () =>
+            _compilerOperation('build'),
+        const SingleActivator(LogicalKeyboardKey.f8): () =>
+            _compilerOperation('check'),
+        const SingleActivator(LogicalKeyboardKey.f9): () =>
+            _compilerOperation('inspect'),
+        const SingleActivator(
+          LogicalKeyboardKey.keyO,
+          control: true,
+          shift: true,
+        ): _openWorkspace,
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true):
+            _openFilePrompt,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            _newFile(),
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true):
+            _saveActive,
+        const SingleActivator(
+          LogicalKeyboardKey.keyS,
+          control: true,
+          shift: true,
+        ): _saveAll,
+        const SingleActivator(LogicalKeyboardKey.keyW, control: true):
+            _closeActive,
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
+          setState(() {
+            _showExplorer = !_showExplorer;
+          });
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: SafeArea(
+            child: Column(
+              children: [
+                _toolbar(),
+                const Divider(height: 1),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final explorerWidth = _explorerWidth
+                          .clamp(
+                            180.0,
+                            constraints.maxWidth * 0.5 > 180
+                                ? constraints.maxWidth * 0.5
+                                : 180.0,
+                          )
+                          .toDouble();
+
+                      final panelHeight = _panelHeight
+                          .clamp(
+                            100.0,
+                            constraints.maxHeight * 0.5 > 100
+                                ? constraints.maxHeight * 0.5
+                                : 100.0,
+                          )
+                          .toDouble();
+
+                      return Row(
+                        children: [
+                          _activityBar(),
+                          const VerticalDivider(width: 1),
+                          if (_showExplorer && constraints.maxWidth >= 620) ...[
+                            SizedBox(
+                              width: explorerWidth,
+                              child: FileExplorer(
+                                key: ValueKey(_workspace),
+                                workspace: _workspace,
+                                activeFile: _active?.path,
+                                revision: _revision,
+                                onOpenFile: _openFile,
+                                onNewFile: (path) => _newFile(path),
+                                onNewFolder: _newFolder,
+                                onOpenWorkspace: _openWorkspace,
+                              ),
+                            ),
+                            MouseRegion(
+                              cursor: SystemMouseCursors.resizeColumn,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onHorizontalDragUpdate: (details) {
+                                  setState(() {
+                                    _explorerWidth =
+                                        (explorerWidth + details.delta.dx)
+                                            .clamp(180.0, 500.0)
+                                            .toDouble();
+                                  });
+                                },
+                                child: const SizedBox(
+                                  width: 5,
+                                  child: VerticalDivider(width: 1),
+                                ),
+                              ),
+                            ),
+                          ],
+                          Expanded(
+                            child: Column(
+                              children: [
+                                if (_documents.isNotEmpty)
+                                  EditorTabs(
+                                    documents: _documents,
+                                    active: _active,
+                                    onSelect: (document) {
+                                      setState(() {
+                                        _active = document;
+                                      });
+                                    },
+                                    onClose: _closeDocument,
+                                  ),
+                                Expanded(
+                                  child: _active == null
+                                      ? _welcome()
+                                      : CodeEditor(
+                                          key: ValueKey(_active!.path),
+                                          document: _active!,
+                                        ),
+                                ),
+                                if (_showPanel &&
+                                    constraints.maxHeight >= 300) ...[
+                                  MouseRegion(
+                                    cursor: SystemMouseCursors.resizeRow,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onVerticalDragUpdate: (details) {
+                                        setState(() {
+                                          _panelHeight =
+                                              (panelHeight - details.delta.dy)
+                                                  .clamp(100.0, 450.0)
+                                                  .toDouble();
+                                        });
+                                      },
+                                      child: const SizedBox(
+                                        height: 5,
+                                        child: Divider(height: 1),
+                                      ),
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    height: panelHeight,
+                                    child: _bottomPanel(),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                const Divider(height: 1),
+                _statusBar(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _compilerSession.dispose();
+
+    for (final document in _documents) {
+      document.controller.removeListener(_changed);
+      document.dispose();
+    }
+
+    super.dispose();
+  }
+}
