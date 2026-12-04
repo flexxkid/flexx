@@ -1,0 +1,23 @@
+Flexx {
+    let total = 0;
+
+    let iterations = 100000;
+
+    fn calculate() {
+        let a = 10 + 20 + 30 + 40;
+        let b = (12 * 12) + (8 * 8);
+        let c = (100 - 25) * (10 + 5);
+
+        return a + b + c;
+    }
+
+    for (let i = 0; i < iterations; i++) {
+        total += calculate();
+    }
+
+    print "Iterations:";
+    print iterations;
+
+    print "Final result:";
+    print total;
+}

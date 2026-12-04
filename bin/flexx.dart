@@ -1,3 +1,4 @@
+import 'package:flexx/src/optimizer/optimizer_cli.dart';
 import 'package:flexx/src/debugger/debug_console.dart';
 import 'package:flexx/src/repl/repl_console.dart';
 
@@ -18,11 +19,15 @@ Usage:
   flexx check <file.flexx|file.fxb> [--json]
   flexx inspect <file.flexx|file.fxb>
   flexx repl
+  flexx optimize <file.flexx|file.fxb> [-o output.fxb]
+  flexx optimize <file.flexx|file.fxb> --report
+  flexx optimize <file.flexx|file.fxb> --json
   flexx debug <file.flexx|file.fxb>
   flexx --version
   flexx --help
 
 Commands:
+  optimize  Optimize source or compiled bytecode.
   debug     Start a JSON debugger session.
   repl      Start the interactive Flexx console.
   run       Execute source or compiled bytecode.
@@ -34,6 +39,12 @@ Commands:
 ''';
 
 Future<void> main(List<String> args) async {
+  if (args.isNotEmpty && args.first == 'optimize') {
+    exitCode = await const OptimizerCli().run(args.skip(1).toList());
+
+    return;
+  }
+
   if (args.isNotEmpty && args.first == 'debug') {
     if (args.length != 2) {
       stderr.writeln('Usage: flexx debug <file.flexx|file.fxb>');

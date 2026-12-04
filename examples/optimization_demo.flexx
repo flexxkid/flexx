@@ -1,0 +1,31 @@
+Flexx {
+    print "FLEXX OPTIMIZATION DEMONSTRATION";
+
+    let a = 10 + 20;
+    let b = 100 - 25;
+    let c = 12 * 12;
+
+    print a;
+    print b;
+    print c;
+
+    print "Repeated constant";
+    print "Repeated constant";
+    print "Repeated constant";
+
+    fn calculate() {
+        let result = 50 * 20;
+        return result;
+    }
+
+    print calculate();
+
+    let i = 0;
+
+    while (i < 3) {
+        print 25 + 25;
+        i++;
+    }
+
+    print "EXECUTION COMPLETE";
+}

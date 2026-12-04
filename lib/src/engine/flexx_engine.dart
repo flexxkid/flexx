@@ -1,3 +1,5 @@
+import '../optimizer/bytecode_optimizer.dart';
+
 import 'dart:io';
 
 import '../modules/module_resolver.dart';
@@ -33,6 +35,30 @@ class FlexxEngine {
     }
 
     return Compiler().compile(program);
+  }
+
+  OptimizationResult optimize(
+    String source, {
+    String filename = 'main.flexx',
+    bool strict = false,
+  }) {
+    final bytecode = compile(source, filename: filename, strict: strict);
+
+    return const BytecodeOptimizer().optimize(bytecode);
+  }
+
+  OptimizationResult optimizeArtifact(String artifact) {
+    return const BytecodeOptimizer().optimize(load(artifact));
+  }
+
+  String buildOptimized(
+    String source, {
+    String filename = 'main.flexx',
+    bool strict = false,
+  }) {
+    final result = optimize(source, filename: filename, strict: strict);
+
+    return const BytecodeCodec().encode(result.bytecode);
   }
 
   void check(

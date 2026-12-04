@@ -43,3 +43,5 @@ export 'src/debugger/debug_models.dart';
 export 'src/debugger/debug_controller.dart';
 
 export 'src/debugger/debug_protocol.dart';
+
+export 'src/optimizer/bytecode_optimizer.dart';
