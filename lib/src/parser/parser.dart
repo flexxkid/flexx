@@ -8,6 +8,8 @@ class Parser {
   final List<Token> tokens;
   int _current = 0;
   int _functionDepth = 0;
+  int _loopDepth = 0;
+  int _syntheticId = 0;
 
   Parser(this.tokens);
 
@@ -33,6 +35,34 @@ class Parser {
   }
 
   Statement _statement() {
+    if (_match(TokenType.forKeyword)) {
+      return _forStatement();
+    }
+
+    if (_match(TokenType.breakKeyword)) {
+      final keyword = _previous();
+
+      if (_loopDepth == 0) {
+        throw _error(keyword, 'Break outside loop.');
+      }
+
+      _consume(TokenType.semicolon, 'Expected ";" after break.');
+
+      return BreakStatement(keyword);
+    }
+
+    if (_match(TokenType.continueKeyword)) {
+      final keyword = _previous();
+
+      if (_loopDepth == 0) {
+        throw _error(keyword, 'Continue outside loop.');
+      }
+
+      _consume(TokenType.semicolon, 'Expected ";" after continue.');
+
+      return ContinueStatement(keyword);
+    }
+
     if (_match(TokenType.fnKeyword)) {
       return _functionDeclaration();
     }
@@ -105,12 +135,15 @@ class Parser {
 
     _consume(TokenType.leftBrace, 'Expected "{" before function body.');
 
+    final previousLoopDepth = _loopDepth;
+    _loopDepth = 0;
     _functionDepth++;
 
     try {
       return FunctionDeclaration(name, parameters, _blockBody());
     } finally {
       _functionDepth--;
+      _loopDepth = previousLoopDepth;
     }
   }
 
@@ -162,6 +195,10 @@ class Parser {
     Statement? elseBranch;
 
     if (_match(TokenType.elseKeyword)) {
+      if (_match(TokenType.ifKeyword)) {
+        return IfStatement(condition, thenBranch, _ifStatement());
+      }
+
       _consume(TokenType.leftBrace, 'Expected "{" before else branch.');
 
       final elseStatements = <Statement>[];
@@ -178,26 +215,127 @@ class Parser {
     return IfStatement(condition, thenBranch, elseBranch);
   }
 
+  Statement _loopBody() {
+    _consume(TokenType.leftBrace, 'Expected "{" before loop body.');
+
+    _loopDepth++;
+
+    try {
+      return BlockStatement(_blockBody());
+    } finally {
+      _loopDepth--;
+    }
+  }
+
   Statement _whileStatement() {
-    _consume(TokenType.leftParen, 'Expected "(" after "while".');
+    _consume(TokenType.leftParen, 'Expected "(" after while.');
 
     final condition = _expression();
 
     _consume(TokenType.rightParen, 'Expected ")" after condition.');
 
-    _consume(TokenType.leftBrace, 'Expected "{" before while body.');
+    return WhileStatement(condition, _loopBody());
+  }
 
-    final statements = <Statement>[];
+  Token _synthetic(
+    String name,
+    Token origin, {
+    TokenType type = TokenType.identifier,
+  }) {
+    return Token(
+      type: type,
+      lexeme: name,
+      line: origin.line,
+      column: origin.column,
+    );
+  }
 
-    while (!_check(TokenType.rightBrace) && !_isAtEnd()) {
-      statements.add(_statement());
+  Statement _forStatement() {
+    final origin = _previous();
+
+    _consume(TokenType.leftParen, 'Expected "(" after for.');
+
+    Statement? initializer;
+
+    if (_match(TokenType.let)) {
+      final name = _consume(TokenType.identifier, 'Expected loop variable.');
+
+      if (_match(TokenType.inKeyword)) {
+        final iterable = _expression();
+
+        _consume(TokenType.rightParen, 'Expected ")" after iterable.');
+
+        final body = _loopBody();
+
+        final id = _syntheticId++;
+
+        final data = _synthetic('@iterable$id', origin);
+        final index = _synthetic('@index$id', origin);
+
+        final lengthName = _synthetic('length', origin);
+
+        final less = _synthetic('<', origin, type: TokenType.less);
+
+        final plus = _synthetic('+', origin, type: TokenType.plus);
+
+        return BlockStatement([
+          VariableDeclaration(data, iterable),
+
+          ForStatement(
+            VariableDeclaration(index, const LiteralExpression(0.0)),
+
+            BinaryExpression(
+              VariableExpression(index),
+              less,
+              CallExpression(VariableExpression(lengthName), origin, [
+                VariableExpression(data),
+              ]),
+            ),
+
+            AssignExpression(
+              index,
+              BinaryExpression(
+                VariableExpression(index),
+                plus,
+                const LiteralExpression(1.0),
+              ),
+            ),
+
+            BlockStatement([
+              VariableDeclaration(
+                name,
+                IndexExpression(
+                  VariableExpression(data),
+                  VariableExpression(index),
+                ),
+              ),
+
+              body,
+            ]),
+          ),
+        ]);
+      }
+
+      _consume(TokenType.assign, 'Expected "=" after loop variable.');
+
+      initializer = VariableDeclaration(name, _expression());
+
+      _consume(TokenType.semicolon, 'Expected ";" after initializer.');
+    } else if (!_match(TokenType.semicolon)) {
+      initializer = _expressionStatement();
     }
 
-    _consume(TokenType.rightBrace, 'Expected "}" after while body.');
+    final condition = _check(TokenType.semicolon)
+        ? const LiteralExpression(true)
+        : _expression();
 
-    final body = BlockStatement(statements);
+    _consume(TokenType.semicolon, 'Expected ";" after loop condition.');
 
-    return WhileStatement(condition, body);
+    final increment = _check(TokenType.rightParen) ? null : _expression();
+
+    _consume(TokenType.rightParen, 'Expected ")" after for clauses.');
+
+    return ForStatement(initializer, condition, increment, _loopBody());
   }
 
   Statement _variableDeclaration() {
@@ -233,17 +371,43 @@ class Parser {
   }
 
   Expression _assignment() {
-    final expression = _or();
+    final expression = _conditional();
 
-    if (_match(TokenType.assign)) {
-      final operator = _previous();
+    const operators = {
+      TokenType.plusAssign: TokenType.plus,
+      TokenType.minusAssign: TokenType.minus,
+      TokenType.multiplyAssign: TokenType.multiply,
+      TokenType.divideAssign: TokenType.divide,
+      TokenType.moduloAssign: TokenType.modulo,
+    };
+
+    if (_check(TokenType.assign) || operators.containsKey(_peek().type)) {
+      final operator = _advance();
       final value = _assignment();
 
       if (expression is VariableExpression) {
-        return AssignExpression(expression.name, value);
+        final binaryType = operators[operator.type];
+
+        if (binaryType == null) {
+          return AssignExpression(expression.name, value);
+        }
+
+        return AssignExpression(
+          expression.name,
+          BinaryExpression(
+            expression,
+            Token(
+              type: binaryType,
+              lexeme: operator.lexeme,
+              line: operator.line,
+              column: operator.column,
+            ),
+            value,
+          ),
+        );
       }
 
-      if (expression is IndexExpression) {
+      if (expression is IndexExpression && operator.type == TokenType.assign) {
         return IndexAssignExpression(
           expression.target,
           expression.index,
@@ -255,6 +419,20 @@ class Parser {
     }
 
     return expression;
+  }
+
+  Expression _conditional() {
+    final condition = _or();
+
+    if (!_match(TokenType.question)) {
+      return condition;
+    }
+
+    final whenTrue = _assignment();
+
+    _consume(TokenType.colon, 'Expected ":" in conditional expression.');
+
+    return ConditionalExpression(condition, whenTrue, _assignment());
   }
 
   Expression _or() {
@@ -379,6 +557,16 @@ class Parser {
       } else {
         break;
       }
+    }
+
+    if (_match(TokenType.increment, TokenType.decrement)) {
+      final operator = _previous();
+
+      if (expression is! VariableExpression) {
+        throw _error(operator, 'Invalid increment target.');
+      }
+
+      return PostfixExpression(expression.name, operator);
     }
 
     return expression;

@@ -79,3 +79,18 @@ class IndexAssignExpression extends Expression {
 
   const IndexAssignExpression(this.target, this.index, this.value);
 }
+
+class ConditionalExpression extends Expression {
+  final Expression condition;
+  final Expression whenTrue;
+  final Expression whenFalse;
+
+  const ConditionalExpression(this.condition, this.whenTrue, this.whenFalse);
+}
+
+class PostfixExpression extends Expression {
+  final Token name;
+  final Token operator;
+
+  const PostfixExpression(this.name, this.operator);
+}

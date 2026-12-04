@@ -10,6 +10,10 @@ enum TokenType {
   returnKeyword,
   constKeyword,
   nullKeyword,
+  forKeyword,
+  inKeyword,
+  breakKeyword,
+  continueKeyword,
   // Literals
   identifier,
   number,
@@ -37,6 +41,14 @@ enum TokenType {
 
   // Assignment
   assign,
+  plusAssign,
+  minusAssign,
+  multiplyAssign,
+  divideAssign,
+  moduloAssign,
+  increment,
+  decrement,
+  question,
 
   // Delimiters
   semicolon,

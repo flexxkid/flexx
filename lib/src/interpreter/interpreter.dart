@@ -23,6 +23,10 @@ class _InterpretedFunction implements FlexxCallable {
   }
 }
 
+class _BreakSignal implements Exception {}
+
+class _ContinueSignal implements Exception {}
+
 class Interpreter {
   final Environment environment;
   late Environment _currentEnvironment;
@@ -39,6 +43,44 @@ class Interpreter {
   }
 
   void _execute(Statement statement) {
+    if (statement is BreakStatement) {
+      throw _BreakSignal();
+    }
+
+    if (statement is ContinueStatement) {
+      throw _ContinueSignal();
+    }
+
+    if (statement is ForStatement) {
+      final previous = _currentEnvironment;
+
+      _currentEnvironment = Environment(enclosing: previous);
+
+      try {
+        if (statement.initializer != null) {
+          _execute(statement.initializer!);
+        }
+
+        while (_truthy(_evaluate(statement.condition))) {
+          try {
+            _execute(statement.body);
+          } on _ContinueSignal {
+            // Continue to the increment expression.
+          } on _BreakSignal {
+            break;
+          }
+
+          if (statement.increment != null) {
+            _evaluate(statement.increment!);
+          }
+        }
+      } finally {
+        _currentEnvironment = previous;
+      }
+
+      return;
+    }
+
     if (statement is ConstantDeclaration) {
       _currentEnvironment.defineConstant(
         statement.name.lexeme,
@@ -94,7 +136,13 @@ class Interpreter {
 
     if (statement is WhileStatement) {
       while (_truthy(_evaluate(statement.condition))) {
-        _execute(statement.body);
+        try {
+          _execute(statement.body);
+        } on _ContinueSignal {
+          continue;
+        } on _BreakSignal {
+          break;
+        }
       }
 
       return;
@@ -127,6 +175,26 @@ class Interpreter {
   }
 
   Object? _evaluate(Expression expression) {
+    if (expression is ConditionalExpression) {
+      return _truthy(_evaluate(expression.condition))
+          ? _evaluate(expression.whenTrue)
+          : _evaluate(expression.whenFalse);
+    }
+
+    if (expression is PostfixExpression) {
+      final original = _currentEnvironment.get(expression.name.lexeme);
+
+      final value = _number(original);
+
+      final updated = expression.operator.type == TokenType.increment
+          ? value + 1
+          : value - 1;
+
+      _currentEnvironment.assign(expression.name.lexeme, updated);
+
+      return original;
+    }
+
     if (expression is ListExpression) {
       return expression.elements.map(_evaluate).toList();
     }

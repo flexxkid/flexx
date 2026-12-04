@@ -29,6 +29,10 @@ class Lexer {
     'if': TokenType.ifKeyword,
     'else': TokenType.elseKeyword,
     'while': TokenType.whileKeyword,
+    'for': TokenType.forKeyword,
+    'in': TokenType.inKeyword,
+    'break': TokenType.breakKeyword,
+    'continue': TokenType.continueKeyword,
     'true': TokenType.trueKeyword,
     'false': TokenType.falseKeyword,
   };
@@ -60,15 +64,27 @@ class Lexer {
 
     switch (character) {
       case '+':
-        _addToken(TokenType.plus);
+        _addToken(
+          _match('+')
+              ? TokenType.increment
+              : _match('=')
+              ? TokenType.plusAssign
+              : TokenType.plus,
+        );
         break;
 
       case '-':
-        _addToken(TokenType.minus);
+        _addToken(
+          _match('-')
+              ? TokenType.decrement
+              : _match('=')
+              ? TokenType.minusAssign
+              : TokenType.minus,
+        );
         break;
 
       case '*':
-        _addToken(TokenType.multiply);
+        _addToken(_match('=') ? TokenType.multiplyAssign : TokenType.multiply);
         break;
 
       case '/':
@@ -77,12 +93,12 @@ class Lexer {
         } else if (_match('*')) {
           _blockComment();
         } else {
-          _addToken(TokenType.divide);
+          _addToken(_match('=') ? TokenType.divideAssign : TokenType.divide);
         }
         break;
 
       case '%':
-        _addToken(TokenType.modulo);
+        _addToken(_match('=') ? TokenType.moduloAssign : TokenType.modulo);
         break;
 
       case '=':
@@ -119,6 +135,10 @@ class Lexer {
 
       case ';':
         _addToken(TokenType.semicolon);
+        break;
+
+      case '?':
+        _addToken(TokenType.question);
         break;
 
       case ':':

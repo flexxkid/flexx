@@ -72,3 +72,29 @@ class ConstantDeclaration extends Statement {
 
   const ConstantDeclaration(this.name, this.initializer);
 }
+
+class ForStatement extends Statement {
+  final Statement? initializer;
+  final Expression condition;
+  final Expression? increment;
+  final Statement body;
+
+  const ForStatement(
+    this.initializer,
+    this.condition,
+    this.increment,
+    this.body,
+  );
+}
+
+class BreakStatement extends Statement {
+  final Token keyword;
+
+  const BreakStatement(this.keyword);
+}
+
+class ContinueStatement extends Statement {
+  final Token keyword;
+
+  const ContinueStatement(this.keyword);
+}

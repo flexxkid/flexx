@@ -6,12 +6,25 @@ import 'bytecode.dart';
 import 'instruction.dart';
 import 'opcode.dart';
 
+class _LoopContext {
+  final int scopeDepth;
+  final List<int> breaks = [];
+  final List<int> continues = [];
+
+  _LoopContext(this.scopeDepth);
+}
+
 class Compiler {
+  final List<_LoopContext> _loops = [];
+  int _scopeDepth = 0;
+
   final List<Instruction> _instructions = [];
   final List<Object?> _constants = [];
 
   Bytecode compile(Program program) {
     _instructions.clear();
+    _loops.clear();
+    _scopeDepth = 0;
     _constants.clear();
 
     for (final statement in program.statements) {
@@ -28,6 +41,8 @@ class Compiler {
 
   Bytecode compileFunction(List<Statement> statements) {
     _instructions.clear();
+    _loops.clear();
+    _scopeDepth = 0;
     _constants.clear();
 
     for (final statement in statements) {
@@ -48,6 +63,33 @@ class Compiler {
   }
 
   void _compileStatement(Statement statement) {
+    if (statement is ForStatement) {
+      _compileFor(statement);
+      return;
+    }
+
+    if (statement is BreakStatement || statement is ContinueStatement) {
+      if (_loops.isEmpty) {
+        throw StateError('Loop control outside loop.');
+      }
+
+      final context = _loops.last;
+
+      for (var depth = _scopeDepth; depth > context.scopeDepth; depth--) {
+        _emit(OpCode.exitScope);
+      }
+
+      final jump = _emitJump(OpCode.jump);
+
+      if (statement is BreakStatement) {
+        context.breaks.add(jump);
+      } else {
+        context.continues.add(jump);
+      }
+
+      return;
+    }
+
     if (statement is ConstantDeclaration) {
       _compileExpression(statement.initializer);
       _emit(OpCode.defineConstant, statement.name.lexeme);
@@ -119,14 +161,24 @@ class Compiler {
     throw UnsupportedError('Unsupported statement: ${statement.runtimeType}');
   }
 
-  void _compileBlock(BlockStatement block) {
+  void _enterScope() {
     _emit(OpCode.enterScope);
+    _scopeDepth++;
+  }
+
+  void _exitScope() {
+    _emit(OpCode.exitScope);
+    _scopeDepth--;
+  }
+
+  void _compileBlock(BlockStatement block) {
+    _enterScope();
 
     for (final statement in block.statements) {
       _compileStatement(statement);
     }
 
-    _emit(OpCode.exitScope);
+    _exitScope();
   }
 
   void _compileIf(IfStatement statement) {
@@ -149,6 +201,13 @@ class Compiler {
     }
   }
 
+  void _patchTo(int index, int destination) {
+    _instructions[index] = Instruction(
+      _instructions[index].opcode,
+      destination,
+    );
+  }
+
   void _compileWhile(WhileStatement statement) {
     final loopStart = _instructions.length;
 
@@ -156,15 +215,101 @@ class Compiler {
 
     final exitJump = _emitJump(OpCode.jumpIfFalse);
 
+    final context = _LoopContext(_scopeDepth);
+    _loops.add(context);
+
     _compileStatement(statement.body);
 
-    // Jump back to the beginning of the condition.
+    for (final jump in context.continues) {
+      _patchTo(jump, loopStart);
+    }
+
     _emit(OpCode.loop, loopStart);
 
     _patchJump(exitJump);
+
+    for (final jump in context.breaks) {
+      _patchJump(jump);
+    }
+
+    _loops.removeLast();
+  }
+
+  void _compileFor(ForStatement statement) {
+    _enterScope();
+
+    if (statement.initializer != null) {
+      _compileStatement(statement.initializer!);
+    }
+
+    final loopStart = _instructions.length;
+
+    _compileExpression(statement.condition);
+
+    final exitJump = _emitJump(OpCode.jumpIfFalse);
+
+    final context = _LoopContext(_scopeDepth);
+    _loops.add(context);
+
+    _compileStatement(statement.body);
+
+    for (final jump in context.continues) {
+      _patchJump(jump);
+    }
+
+    if (statement.increment != null) {
+      _compileExpression(statement.increment!);
+      _emit(OpCode.pop);
+    }
+
+    _emit(OpCode.loop, loopStart);
+
+    _patchJump(exitJump);
+
+    for (final jump in context.breaks) {
+      _patchJump(jump);
+    }
+
+    _loops.removeLast();
+
+    _exitScope();
   }
 
   void _compileExpression(Expression expression) {
+    if (expression is ConditionalExpression) {
+      _compileExpression(expression.condition);
+
+      final falseJump = _emitJump(OpCode.jumpIfFalse);
+
+      _compileExpression(expression.whenTrue);
+
+      final endJump = _emitJump(OpCode.jump);
+
+      _patchJump(falseJump);
+
+      _compileExpression(expression.whenFalse);
+
+      _patchJump(endJump);
+      return;
+    }
+
+    if (expression is PostfixExpression) {
+      _emit(OpCode.getGlobal, expression.name.lexeme);
+      _emit(OpCode.duplicate);
+      _emit(OpCode.positive);
+      _emitConstant(1.0);
+
+      _emit(
+        expression.operator.type == TokenType.increment
+            ? OpCode.add
+            : OpCode.subtract,
+      );
+
+      _emit(OpCode.setGlobal, expression.name.lexeme);
+
+      return;
+    }
+
     if (expression is ListExpression) {
       for (final element in expression.elements) {
         _compileExpression(element);

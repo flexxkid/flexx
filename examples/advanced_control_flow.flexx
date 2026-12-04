@@ -1,0 +1,68 @@
+Flexx {
+
+    print "FLEXX ADVANCED CONTROL FLOW";
+    print "===========================";
+
+    let numbers = [10, 20, 30, 40, 50];
+    let total = 0;
+
+    for (let value in numbers) {
+        total += value;
+    }
+
+    print "Collection total: " + total;
+
+    print "\nTRADITIONAL FOR LOOP";
+
+    for (let i = 0; i < 10; i++) {
+        if (i == 3) {
+            continue;
+        } else if (i == 7) {
+            break;
+        }
+
+        print i;
+    }
+
+    print "\nCOMPOUND OPERATORS";
+
+    let value = 10;
+
+    value += 5;
+    value -= 3;
+    value *= 2;
+    value /= 4;
+
+    print value;
+
+    print "\nPOSTFIX OPERATORS";
+
+    print value++;
+    print value;
+    print value--;
+    print value;
+
+    print "\nCONDITIONAL EXPRESSIONS";
+
+    let score = 75;
+
+    print score >= 50 ? "PASS" : "FAIL";
+
+    print "\nNESTED LOOP CONTROL";
+
+    for (let row = 0; row < 3; row++) {
+        for (let column = 0; column < 5; column++) {
+            if (column == 1) {
+                continue;
+            }
+
+            if (column == 3) {
+                break;
+            }
+
+            print string(row) + ":" + string(column);
+        }
+    }
+
+    print "\nEXECUTION COMPLETE";
+}
