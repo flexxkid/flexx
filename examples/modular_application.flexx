@@ -1,0 +1,34 @@
+Flexx {
+
+    import "modules/mathematics.flexx" as mathematics;
+    import "modules/statistics.flexx" as statistics;
+    import "modules/finance.flexx" as finance;
+
+    print "FLEXX MODULAR APPLICATION";
+    print "=========================";
+
+    print mathematics.libraryName;
+
+    print "\nMATHEMATICS";
+
+    print "Circle area: " + mathematics.circleArea(7);
+    print "Rectangle area: " + mathematics.rectangleArea(10, 5);
+    print "Triangle area: " + mathematics.triangleArea(8, 6);
+    print "Factorial: " + mathematics.factorial(5);
+
+    print "\nSTATISTICAL ANALYSIS";
+
+    let observations = [10, 20, 30, 40, 50];
+
+    print "Mean: " + mean(observations);
+    print "Sample variance: " + statistics.sampleVariance(observations);
+    print "Sample deviation: " + statistics.sampleDeviation(observations);
+
+    print "\nFINANCIAL CALCULATIONS";
+
+    print "Amount: " + 10000;
+    print "Tax: " + finance.calculateTax(10000);
+    print "Total: " + finance.calculateTotal(10000);
+
+    print "\nEXECUTION COMPLETE";
+}

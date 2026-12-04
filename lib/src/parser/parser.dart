@@ -35,6 +35,39 @@ class Parser {
   }
 
   Statement _statement() {
+    if (_match(TokenType.importKeyword)) {
+      final path = _consume(TokenType.string, 'Expected module path.');
+
+      _consume(TokenType.asKeyword, 'Expected "as" after module path.');
+
+      final alias = _consume(TokenType.identifier, 'Expected module alias.');
+
+      _consume(TokenType.semicolon, 'Expected ";" after import.');
+
+      return ImportStatement(path, alias);
+    }
+
+    if (_match(TokenType.exportKeyword)) {
+      final keyword = _previous();
+
+      if (_match(TokenType.fnKeyword)) {
+        return ExportStatement(keyword, _functionDeclaration());
+      }
+
+      if (_match(TokenType.constKeyword)) {
+        return ExportStatement(keyword, _constantDeclaration());
+      }
+
+      if (_match(TokenType.let)) {
+        return ExportStatement(keyword, _variableDeclaration());
+      }
+
+      throw _error(
+        keyword,
+        'Expected function, constant or variable after export.',
+      );
+    }
+
     if (_match(TokenType.forKeyword)) {
       return _forStatement();
     }
@@ -548,6 +581,16 @@ class Parser {
         );
 
         expression = CallExpression(expression, closingParen, arguments);
+      } else if (_match(TokenType.dot)) {
+        final member = _consume(
+          TokenType.identifier,
+          'Expected member name after ".".',
+        );
+
+        expression = IndexExpression(
+          expression,
+          LiteralExpression(member.lexeme),
+        );
       } else if (_match(TokenType.leftBracket)) {
         final index = _expression();
 

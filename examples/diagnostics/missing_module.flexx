@@ -1,0 +1,3 @@
+Flexx {
+    import "missing.flexx" as missing;
+}

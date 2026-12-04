@@ -30,3 +30,7 @@ export 'src/runtime/compiled_function.dart';
 
 export 'src/runtime/collections.dart';
 export 'src/runtime/standard_library.dart';
+
+export 'src/semantic/semantic_analyzer.dart';
+
+export 'src/modules/module_resolver.dart';

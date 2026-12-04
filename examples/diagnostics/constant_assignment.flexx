@@ -1,0 +1,4 @@
+Flexx {
+    const maximum = 100;
+    maximum = 200;
+}

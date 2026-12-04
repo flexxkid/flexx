@@ -98,3 +98,17 @@ class ContinueStatement extends Statement {
 
   const ContinueStatement(this.keyword);
 }
+
+class ImportStatement extends Statement {
+  final Token path;
+  final Token alias;
+
+  const ImportStatement(this.path, this.alias);
+}
+
+class ExportStatement extends Statement {
+  final Token keyword;
+  final Statement declaration;
+
+  const ExportStatement(this.keyword, this.declaration);
+}

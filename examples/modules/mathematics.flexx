@@ -1,0 +1,24 @@
+Flexx {
+
+    export const libraryName = "Flexx Mathematics";
+
+    export fn circleArea(radius) {
+        return PI * pow(radius, 2);
+    }
+
+    export fn rectangleArea(length, width) {
+        return length * width;
+    }
+
+    export fn triangleArea(base, height) {
+        return base * height / 2;
+    }
+
+    export fn factorial(n) {
+        if (n <= 1) {
+            return 1;
+        }
+
+        return n * factorial(n - 1);
+    }
+}

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flexx/flexx.dart';
 
-const version = '0.5.0-dev';
+const version = '0.6.0-dev';
 
 const usage = '''
 Flexx Programming Language
@@ -117,7 +117,7 @@ Future<void> main(List<String> args) async {
         if (isArtifact) {
           engine.runArtifact(source);
         } else {
-          engine.run(source);
+          engine.run(source, filename: filename, strict: true);
         }
         break;
 
@@ -140,7 +140,7 @@ Future<void> main(List<String> args) async {
           );
         }
 
-        final artifact = engine.build(source);
+        final artifact = engine.build(source, filename: filename, strict: true);
 
         await output.parent.create(recursive: true);
         await output.writeAsString(artifact);
@@ -152,7 +152,7 @@ Future<void> main(List<String> args) async {
         if (isArtifact) {
           engine.load(source);
         } else {
-          engine.check(source);
+          engine.check(source, filename: filename, strict: true);
         }
 
         if (jsonOutput) {
@@ -164,7 +164,9 @@ Future<void> main(List<String> args) async {
 
       case 'inspect':
         stdout.writeln(
-          isArtifact ? engine.inspectArtifact(source) : engine.inspect(source),
+          isArtifact
+              ? engine.inspectArtifact(source)
+              : engine.inspect(source, filename: filename, strict: true),
         );
         break;
     }

@@ -1,0 +1,11 @@
+Flexx {
+
+    export fn sampleVariance(data) {
+        return variance(data) * length(data) /
+            (length(data) - 1);
+    }
+
+    export fn sampleDeviation(data) {
+        return sqrt(sampleVariance(data));
+    }
+}

@@ -1,0 +1,12 @@
+Flexx {
+
+    const taxRate = 0.16;
+
+    export fn calculateTax(amount) {
+        return amount * taxRate;
+    }
+
+    export fn calculateTotal(amount) {
+        return amount + calculateTax(amount);
+    }
+}

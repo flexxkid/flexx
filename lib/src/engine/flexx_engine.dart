@@ -1,3 +1,5 @@
+import '../modules/module_resolver.dart';
+import '../semantic/semantic_analyzer.dart';
 import '../compiler/bytecode.dart';
 import '../compiler/bytecode_codec.dart';
 import '../compiler/compiler.dart';
@@ -10,19 +12,40 @@ import '../vm/virtual_machine.dart';
 class FlexxEngine {
   const FlexxEngine();
 
-  Bytecode compile(String source) {
+  Bytecode compile(
+    String source, {
+    String filename = 'main.flexx',
+    bool strict = false,
+  }) {
     final tokens = Lexer(source).scanTokens();
-    final program = Parser(tokens).parse();
+
+    final parsed = Parser(tokens).parse();
+
+    final program = ModuleResolver().resolve(parsed, filename: filename);
+
+    if (strict) {
+      SemanticAnalyzer().analyze(program);
+    }
 
     return Compiler().compile(program);
   }
 
-  void check(String source) {
-    compile(source);
+  void check(
+    String source, {
+    String filename = 'main.flexx',
+    bool strict = false,
+  }) {
+    compile(source, filename: filename, strict: strict);
   }
 
-  String build(String source) {
-    return const BytecodeCodec().encode(compile(source));
+  String build(
+    String source, {
+    String filename = 'main.flexx',
+    bool strict = false,
+  }) {
+    return const BytecodeCodec().encode(
+      compile(source, filename: filename, strict: strict),
+    );
   }
 
   Bytecode load(String artifact) {
@@ -31,10 +54,16 @@ class FlexxEngine {
 
   void run(
     String source, {
+    String filename = 'main.flexx',
+    bool strict = false,
     void Function(Object?)? onPrint,
     InputReader? onInput,
   }) {
-    execute(compile(source), onPrint: onPrint, onInput: onInput);
+    execute(
+      compile(source, filename: filename, strict: strict),
+      onPrint: onPrint,
+      onInput: onInput,
+    );
   }
 
   void runArtifact(
@@ -53,8 +82,12 @@ class FlexxEngine {
     VirtualMachine(onPrint: onPrint, onInput: onInput).run(bytecode);
   }
 
-  String inspect(String source) {
-    return inspectBytecode(compile(source));
+  String inspect(
+    String source, {
+    String filename = 'main.flexx',
+    bool strict = false,
+  }) {
+    return inspectBytecode(compile(source, filename: filename, strict: strict));
   }
 
   String inspectArtifact(String artifact) {
