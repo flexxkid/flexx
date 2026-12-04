@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/theme/studio_theme.dart';
 import 'features/shell/studio_shell.dart';
@@ -21,12 +22,52 @@ class FlexxStudio extends StatefulWidget {
 class _FlexxStudioState extends State<FlexxStudio> {
   ThemeMode _themeMode = ThemeMode.dark;
 
+  final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
+
+  @override
+  void initState() {
+    super.initState();
+
+    if (widget.detectCompiler) {
+      _restoreTheme();
+    }
+  }
+
+  Future<void> _restoreTheme() async {
+    try {
+      final value = await _preferences.getString('studio.theme');
+
+      if (!mounted) return;
+
+      setState(() {
+        _themeMode = value == 'light' ? ThemeMode.light : ThemeMode.dark;
+      });
+    } catch (error) {
+      debugPrint('Unable to restore theme: $error');
+    }
+  }
+
   void _toggleTheme() {
     setState(() {
       _themeMode = _themeMode == ThemeMode.dark
           ? ThemeMode.light
           : ThemeMode.dark;
     });
+
+    if (widget.detectCompiler) {
+      _persistTheme();
+    }
+  }
+
+  Future<void> _persistTheme() async {
+    try {
+      await _preferences.setString(
+        'studio.theme',
+        _themeMode == ThemeMode.light ? 'light' : 'dark',
+      );
+    } catch (error) {
+      debugPrint('Unable to save theme: $error');
+    }
   }
 
   @override

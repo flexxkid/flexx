@@ -1,3 +1,5 @@
+import 'flexx_input_formatter.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -81,6 +83,10 @@ class CodeEditor extends StatelessWidget {
                     minLines: null,
                     keyboardType: TextInputType.multiline,
                     textAlignVertical: TextAlignVertical.top,
+                    inputFormatters: [
+                      if (document.name.endsWith('.flexx'))
+                        FlexxInputFormatter(),
+                    ],
                     autocorrect: false,
                     enableSuggestions: false,
                     smartQuotesType: SmartQuotesType.disabled,

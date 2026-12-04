@@ -1,3 +1,4 @@
+import '../../core/services/native_dialog_service.dart';
 import '../../core/models/compiler_diagnostic.dart';
 import '../compiler/output_panel.dart';
 import '../diagnostics/problems_panel.dart';
@@ -164,27 +165,14 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _openWorkspace() async {
-    final path = await _prompt(
-      title: 'Open workspace',
-      label: 'Folder path',
-      initial: _workspace ?? Platform.environment['HOME'] ?? '',
-    );
-
-    if (path == null || path.isEmpty || !mounted) return;
-
     try {
-      final expanded =
-          path.startsWith('~/') && Platform.environment['HOME'] != null
-          ? '${Platform.environment['HOME']}/${path.substring(2)}'
-          : path;
+      final path = await NativeDialogService.selectWorkspace(
+        directory: _workspace,
+      );
 
-      final directory = Directory(expanded);
+      if (path == null || !mounted) return;
 
-      if (!await directory.exists()) {
-        throw StateError('Directory does not exist: $expanded');
-      }
-
-      final canonical = await directory.resolveSymbolicLinks();
+      final canonical = await Directory(path).resolveSymbolicLinks();
 
       if (!mounted) return;
 
@@ -200,14 +188,20 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _openFilePrompt() async {
-    final path = await _prompt(
-      title: 'Open file',
-      label: 'File path',
-      initial: _workspace == null ? '' : '$_workspace/',
-    );
+    try {
+      final files = await NativeDialogService.selectFiles(
+        directory: _active == null
+            ? _workspace
+            : File(_active!.path).parent.path,
+      );
 
-    if (path != null && path.isNotEmpty) {
-      await _openFile(path);
+      if (!mounted) return;
+
+      for (final path in files) {
+        await _openFile(path);
+      }
+    } catch (error) {
+      _error(error);
     }
   }
 
@@ -257,23 +251,27 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<void> _newFile([String? directory]) async {
-    final destination = directory ?? _workspace;
-
-    if (destination == null) {
-      await _openWorkspace();
-      return;
-    }
-
-    final name = await _prompt(
-      title: 'Create new file',
-      label: 'File name',
-      initial: 'main.flexx',
-    );
-
-    if (name == null || name.isEmpty || !mounted) return;
-
     try {
-      final file = WorkspaceService.createFile(destination, name);
+      final destination = await NativeDialogService.saveLocation(
+        directory: directory ?? _workspace,
+        filename: 'main.flexx',
+      );
+
+      if (destination == null || !mounted) return;
+
+      final path = destination.endsWith('.flexx')
+          ? destination
+          : '$destination.flexx';
+
+      final file = File(path);
+
+      if (await file.exists()) {
+        throw StateError('A file already exists at this location.');
+      }
+
+      await file.writeAsString('Flexx {\n\n}\n');
+
+      if (!mounted) return;
 
       setState(() {
         _revision++;
@@ -330,6 +328,60 @@ class _StudioShellState extends State<StudioShell> {
 
     if (document != null) {
       await _saveDocument(document);
+    }
+  }
+
+  Future<void> _saveAs() async {
+    final document = _active;
+
+    if (document == null || _executing) return;
+
+    try {
+      final destination = await NativeDialogService.saveLocation(
+        directory: File(document.path).parent.path,
+        filename: document.name,
+      );
+
+      if (destination == null || !mounted || !_documents.contains(document)) {
+        return;
+      }
+
+      final target = File(destination);
+
+      final canonical = await target.exists()
+          ? await target.resolveSymbolicLinks()
+          : target.absolute.path;
+
+      for (final other in _documents) {
+        if (!identical(other, document) && other.path == canonical) {
+          throw StateError('The destination is already open in another tab.');
+        }
+      }
+
+      await document.saveAs(destination);
+
+      if (!mounted) return;
+
+      setState(() {
+        _revision++;
+        _messages.add('Saved as: ${document.path}');
+      });
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<void> _revealWorkspace() async {
+    final directory =
+        _workspace ??
+        (_active == null ? null : File(_active!.path).parent.path);
+
+    if (directory == null) return;
+
+    try {
+      await NativeDialogService.revealDirectory(directory);
+    } catch (error) {
+      _error(error);
     }
   }
 
@@ -439,7 +491,7 @@ class _StudioShellState extends State<StudioShell> {
     return true;
   }
 
-  Future<void> _compilerOperation(String command) async {
+  Future<void> _compilerOperation(String command, {String? outputPath}) async {
     if (!_canCompile) return;
 
     final document = _active!;
@@ -523,16 +575,19 @@ class _StudioShellState extends State<StudioShell> {
       final arguments = <String>[command, document.path];
 
       if (command == 'build') {
-        final buildDirectory = Directory('${_workspace ?? directory}/build');
-
-        await buildDirectory.create(recursive: true);
-
         final outputName = document.name.replaceFirst(
           RegExp(r'\.flexx$'),
           '.fxb',
         );
 
-        arguments.addAll(['-o', '${buildDirectory.path}/$outputName']);
+        final destination =
+            outputPath ?? '${_workspace ?? directory}/build/$outputName';
+
+        final output = File(destination);
+
+        await output.parent.create(recursive: true);
+
+        arguments.addAll(['-o', output.absolute.path]);
       }
 
       if (!mounted) return;
@@ -594,6 +649,37 @@ class _StudioShellState extends State<StudioShell> {
           _acceptingInput = false;
         });
       }
+    }
+  }
+
+  Future<void> _buildAs() async {
+    final document = _active;
+
+    if (!_canCompile || document == null || !document.name.endsWith('.flexx')) {
+      return;
+    }
+
+    try {
+      final destination = await NativeDialogService.saveLocation(
+        directory: _workspace ?? File(document.path).parent.path,
+        filename: document.name.replaceFirst(RegExp(r'\.flexx$'), '.fxb'),
+      );
+
+      if (destination == null || !mounted || !identical(document, _active)) {
+        return;
+      }
+
+      final output = destination.endsWith('.fxb')
+          ? destination
+          : '$destination.fxb';
+
+      if (output != destination && await File(output).exists()) {
+        throw StateError('The generated artifact destination already exists.');
+      }
+
+      await _compilerOperation('build', outputPath: output);
+    } catch (error) {
+      _error(error);
     }
   }
 
@@ -679,6 +765,15 @@ class _StudioShellState extends State<StudioShell> {
                     case 'save':
                       _saveActive();
                       break;
+                    case 'saveAs':
+                      _saveAs();
+                      break;
+                    case 'buildAs':
+                      _buildAs();
+                      break;
+                    case 'reveal':
+                      _revealWorkspace();
+                      break;
                     case 'saveAll':
                       _saveAll();
                       break;
@@ -699,6 +794,18 @@ class _StudioShellState extends State<StudioShell> {
                   PopupMenuItem(value: 'new', child: Text('New file   Ctrl+N')),
                   PopupMenuDivider(),
                   PopupMenuItem(value: 'save', child: Text('Save   Ctrl+S')),
+                  PopupMenuItem(
+                    value: 'saveAs',
+                    child: Text('Save As   Ctrl+Alt+S'),
+                  ),
+                  PopupMenuItem(
+                    value: 'buildAs',
+                    child: Text('Build As   Shift+F7'),
+                  ),
+                  PopupMenuItem(
+                    value: 'reveal',
+                    child: Text('Reveal in file manager'),
+                  ),
                   PopupMenuItem(
                     value: 'saveAll',
                     child: Text('Save all   Ctrl+Shift+S'),
@@ -1071,6 +1178,12 @@ class _StudioShellState extends State<StudioShell> {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.f7, shift: true): _buildAs,
+        const SingleActivator(
+          LogicalKeyboardKey.keyS,
+          control: true,
+          alt: true,
+        ): _saveAs,
         const SingleActivator(LogicalKeyboardKey.f5): () =>
             _compilerOperation('run'),
         const SingleActivator(LogicalKeyboardKey.f5, shift: true):
