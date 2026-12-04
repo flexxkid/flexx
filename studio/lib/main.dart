@@ -1,11 +1,16 @@
+import 'package:window_manager/legacy.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/theme/studio_theme.dart';
 import 'features/shell/studio_shell.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  await windowManager.ensureInitialized();
+
+  await windowManager.setPreventClose(true);
 
   runApp(const FlexxStudio());
 }
@@ -22,7 +27,7 @@ class FlexxStudio extends StatefulWidget {
 class _FlexxStudioState extends State<FlexxStudio> {
   ThemeMode _themeMode = ThemeMode.dark;
 
-  final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
+  late final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
 
   @override
   void initState() {

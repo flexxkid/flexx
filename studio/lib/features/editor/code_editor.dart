@@ -1,3 +1,4 @@
+import '../../core/models/compiler_diagnostic.dart';
 import 'flexx_input_formatter.dart';
 
 import 'package:flutter/material.dart';
@@ -8,13 +9,26 @@ import '../../core/theme/studio_theme.dart';
 
 class CodeEditor extends StatelessWidget {
   final EditorDocument document;
+  final double fontSize;
+  final List<CompilerDiagnostic> diagnostics;
 
-  const CodeEditor({super.key, required this.document});
+  const CodeEditor({
+    super.key,
+    required this.document,
+    this.fontSize = 14,
+    this.diagnostics = const [],
+  });
 
   @override
   Widget build(BuildContext context) {
-    const fontSize = 14.0;
-    const lineHeight = 21.0;
+    final lineHeight = fontSize * 1.5;
+
+    final errorLines = diagnostics
+        .where((item) {
+          return item.file == document.path && item.severity == 'error';
+        })
+        .map((item) => item.line)
+        .toSet();
 
     return ColoredBox(
       color: StudioTheme.editor(context),
@@ -44,6 +58,7 @@ class CodeEditor extends StatelessWidget {
                           lineHeight: lineHeight,
                           color: StudioTheme.muted(context),
                           activeColor: StudioTheme.accent,
+                          errorLines: errorLines,
                         ),
                       );
                     },
@@ -97,7 +112,7 @@ class CodeEditor extends StatelessWidget {
                       height: 1.5,
                       color: Theme.of(context).colorScheme.onSurface,
                     ),
-                    strutStyle: const StrutStyle(
+                    strutStyle: StrutStyle(
                       fontFamily: 'monospace',
                       fontSize: fontSize,
                       height: 1.5,
@@ -126,6 +141,7 @@ class _LineNumberPainter extends CustomPainter {
   final double lineHeight;
   final Color color;
   final Color activeColor;
+  final Set<int> errorLines;
 
   const _LineNumberPainter({
     required this.lineCount,
@@ -134,6 +150,7 @@ class _LineNumberPainter extends CustomPainter {
     required this.lineHeight,
     required this.color,
     required this.activeColor,
+    required this.errorLines,
   });
 
   @override
@@ -151,13 +168,29 @@ class _LineNumberPainter extends CustomPainter {
     for (var index = first; index < last; index++) {
       final number = index + 1;
 
+      if (number == currentLine) {
+        canvas.drawRect(
+          Rect.fromLTWH(
+            0,
+            12 + index * lineHeight - scrollOffset,
+            size.width,
+            lineHeight,
+          ),
+          Paint()..color = activeColor.withValues(alpha: 0.10),
+        );
+      }
+
       final painter = TextPainter(
         text: TextSpan(
           text: '$number',
           style: TextStyle(
             fontFamily: 'monospace',
             fontSize: 12,
-            color: number == currentLine ? activeColor : color,
+            color: errorLines.contains(number)
+                ? Colors.redAccent
+                : number == currentLine
+                ? activeColor
+                : color,
           ),
         ),
         textDirection: TextDirection.ltr,
@@ -177,7 +210,9 @@ class _LineNumberPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _LineNumberPainter oldDelegate) {
-    return oldDelegate.lineCount != lineCount ||
+    return oldDelegate.errorLines != errorLines ||
+        oldDelegate.lineHeight != lineHeight ||
+        oldDelegate.lineCount != lineCount ||
         oldDelegate.currentLine != currentLine ||
         oldDelegate.scrollOffset != scrollOffset ||
         oldDelegate.color != color ||

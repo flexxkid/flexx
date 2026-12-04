@@ -1,3 +1,13 @@
+import 'dart:async';
+
+import 'package:window_manager/legacy.dart';
+
+import '../../core/settings/studio_preferences.dart';
+import '../editor/completion_engine.dart';
+import '../editor/completion_dialog.dart';
+import '../editor/document_search.dart';
+import '../editor/search_dialog.dart';
+
 import '../../core/services/native_dialog_service.dart';
 import '../../core/models/compiler_diagnostic.dart';
 import '../compiler/output_panel.dart';
@@ -33,7 +43,16 @@ class StudioShell extends StatefulWidget {
   State<StudioShell> createState() => _StudioShellState();
 }
 
-class _StudioShellState extends State<StudioShell> {
+class _StudioShellState extends State<StudioShell> with WindowListener {
+  late final StudioPreferences _preferences = StudioPreferences();
+
+  Timer? _sessionTimer;
+
+  double _editorFontSize = 14;
+
+  bool _restoringSession = false;
+  bool _closingApplication = false;
+
   final List<EditorDocument> _documents = [];
 
   final CompilerSession _compilerSession = CompilerSession();
@@ -75,6 +94,10 @@ class _StudioShellState extends State<StudioShell> {
 
     if (widget.detectCompiler) {
       _detectCompiler();
+
+      windowManager.addListener(this);
+
+      _restoreSession();
     } else {
       _compiler = 'Compiler detection disabled';
     }
@@ -93,6 +116,331 @@ class _StudioShellState extends State<StudioShell> {
             : '$version detected successfully.',
       );
     });
+  }
+
+  Future<void> _restoreSession() async {
+    _restoringSession = true;
+
+    try {
+      final workspace = await _preferences.workspace();
+      final files = await _preferences.openFiles();
+      final active = await _preferences.activeFile();
+      final fontSize = await _preferences.fontSize();
+
+      if (!mounted) return;
+
+      setState(() {
+        _editorFontSize = fontSize;
+
+        if (workspace != null && Directory(workspace).existsSync()) {
+          _workspace = workspace;
+        }
+      });
+
+      for (final path in files) {
+        if (!mounted) return;
+
+        if (File(path).existsSync()) {
+          await _openFile(path);
+        }
+      }
+
+      if (!mounted) return;
+
+      if (active != null) {
+        for (final document in _documents) {
+          if (document.path == active) {
+            setState(() {
+              _active = document;
+            });
+            break;
+          }
+        }
+      }
+    } catch (error) {
+      _error(error);
+    } finally {
+      _restoringSession = false;
+    }
+  }
+
+  Future<void> _persistSession() async {
+    if (!widget.detectCompiler || _restoringSession) {
+      return;
+    }
+
+    try {
+      await _preferences.saveSession(
+        workspace: _workspace,
+        files: _documents.map((document) {
+          return document.path;
+        }).toList(),
+        activeFile: _active?.path,
+      );
+    } catch (error) {
+      debugPrint('Unable to save Studio session: $error');
+    }
+  }
+
+  void _scheduleSessionSave() {
+    if (!widget.detectCompiler || _restoringSession) {
+      return;
+    }
+
+    _sessionTimer?.cancel();
+
+    _sessionTimer = Timer(const Duration(milliseconds: 300), _persistSession);
+  }
+
+  Future<void> _recentWorkspaces() async {
+    try {
+      final recent = await _preferences.recentWorkspaces();
+
+      if (!mounted) return;
+
+      final valid = recent.where((path) {
+        return Directory(path).existsSync();
+      }).toList();
+
+      final selected = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Recent workspaces'),
+          children: [
+            if (valid.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('No recent workspaces.'),
+              ),
+            for (final path in valid)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, path),
+                child: Text(path),
+              ),
+          ],
+        ),
+      );
+
+      if (selected == null || !mounted) return;
+
+      setState(() {
+        _workspace = selected;
+        _showExplorer = true;
+        _revision++;
+      });
+
+      await _preferences.rememberWorkspace(selected);
+
+      _scheduleSessionSave();
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  Future<void> _autocomplete() async {
+    final document = _active;
+
+    if (document == null || !document.name.endsWith('.flexx')) {
+      return;
+    }
+
+    final controller = document.controller;
+
+    final offset = controller.selection.extentOffset
+        .clamp(0, controller.text.length)
+        .toInt();
+
+    final source = controller.text;
+
+    final prefix = CompletionEngine.prefix(source, offset);
+
+    final selected = await showCompletionDialog(
+      context,
+      CompletionEngine.suggestions(source, offset),
+    );
+
+    if (selected == null ||
+        !mounted ||
+        !_documents.contains(document) ||
+        controller.text != source) {
+      return;
+    }
+
+    final start = offset - prefix.length;
+
+    controller.value = TextEditingValue(
+      text: source.replaceRange(start, offset, selected.name),
+      selection: TextSelection.collapsed(offset: start + selected.name.length),
+    );
+  }
+
+  Future<void> _search({bool replaceMode = false}) async {
+    final document = _active;
+
+    if (document == null) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (_) =>
+          SearchDialog(document: document, replaceMode: replaceMode),
+    );
+  }
+
+  Future<void> _goToLine() async {
+    final document = _active;
+
+    if (document == null) return;
+
+    final value = await _prompt(
+      title: 'Go to line',
+      label: 'Line number (1-${document.lineCount})',
+      initial: '${document.line}',
+    );
+
+    if (value == null || !mounted || !_documents.contains(document)) {
+      return;
+    }
+
+    final line = int.tryParse(value);
+
+    if (line == null || line < 1 || line > document.lineCount) {
+      _error('Invalid line number.');
+      return;
+    }
+
+    document.controller.selection = TextSelection.collapsed(
+      offset: DocumentSearch.lineOffset(document.controller.text, line),
+    );
+  }
+
+  void _changeFontSize(double value) {
+    setState(() {
+      _editorFontSize = value.clamp(10.0, 28.0).toDouble();
+    });
+
+    if (widget.detectCompiler) {
+      _preferences.setFontSize(_editorFontSize).catchError((Object error) {
+        debugPrint('Unable to save editor font: $error');
+      });
+    }
+  }
+
+  Future<void> _settings() async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, refresh) {
+            return AlertDialog(
+              title: const Text('Studio settings'),
+              content: SizedBox(
+                width: 450,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Editor font size: '
+                      '${_editorFontSize.toInt()} px',
+                    ),
+                    Slider(
+                      min: 10,
+                      max: 28,
+                      divisions: 18,
+                      value: _editorFontSize,
+                      onChanged: (value) {
+                        _changeFontSize(value);
+                        refresh(() {});
+                      },
+                    ),
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(Icons.contrast),
+                      title: const Text('Switch appearance'),
+                      onTap: widget.onToggleTheme,
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.restore),
+                      title: const Text('Reset editor font'),
+                      onTap: () {
+                        _changeFontSize(14);
+                        refresh(() {});
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Done'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  @override
+  Future<void> onWindowClose() async {
+    if (_closingApplication || !mounted) return;
+
+    _closingApplication = true;
+
+    try {
+      final dirty = _documents.where((document) => document.isDirty).toList();
+
+      if (dirty.isNotEmpty || _executing) {
+        final decision = await showDialog<_CloseDecision>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Close Flexx Studio?'),
+            content: Text(
+              '${dirty.length} unsaved document(s).'
+              '${_executing ? "\nA compiler operation is active." : ""}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, _CloseDecision.cancel),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, _CloseDecision.discard),
+                child: const Text('Discard and close'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, _CloseDecision.save),
+                child: const Text('Save all and close'),
+              ),
+            ],
+          ),
+        );
+
+        if (decision == null || decision == _CloseDecision.cancel) {
+          return;
+        }
+
+        if (decision == _CloseDecision.save) {
+          for (final document in dirty) {
+            if (!await _saveDocument(document)) {
+              return;
+            }
+          }
+        }
+      }
+
+      _sessionTimer?.cancel();
+
+      await _persistSession();
+
+      await _compilerSession.stop();
+
+      await windowManager.destroy();
+    } finally {
+      _closingApplication = false;
+    }
   }
 
   void _changed() {
@@ -182,6 +530,12 @@ class _StudioShellState extends State<StudioShell> {
         _revision++;
         _messages.add('Workspace opened: $canonical');
       });
+
+      if (widget.detectCompiler) {
+        await _preferences.rememberWorkspace(canonical);
+      }
+
+      _scheduleSessionSave();
     } catch (error) {
       _error(error);
     }
@@ -223,6 +577,8 @@ class _StudioShellState extends State<StudioShell> {
             _active = document;
           });
 
+          _scheduleSessionSave();
+
           return;
         }
       }
@@ -245,6 +601,8 @@ class _StudioShellState extends State<StudioShell> {
         _documents.add(document);
         _active = document;
       });
+
+      _scheduleSessionSave();
     } catch (error) {
       _error(error);
     }
@@ -366,6 +724,8 @@ class _StudioShellState extends State<StudioShell> {
         _revision++;
         _messages.add('Saved as: ${document.path}');
       });
+
+      _scheduleSessionSave();
     } catch (error) {
       _error(error);
     }
@@ -442,6 +802,8 @@ class _StudioShellState extends State<StudioShell> {
             : _documents[index.clamp(0, _documents.length - 1).toInt()];
       }
     });
+
+    _scheduleSessionSave();
 
     document.controller.removeListener(_changed);
 
@@ -753,6 +1115,9 @@ class _StudioShellState extends State<StudioShell> {
                 ),
                 onSelected: (value) {
                   switch (value) {
+                    case 'recent':
+                      _recentWorkspaces();
+                      break;
                     case 'workspace':
                       _openWorkspace();
                       break;
@@ -784,6 +1149,10 @@ class _StudioShellState extends State<StudioShell> {
                 },
                 itemBuilder: (_) => const [
                   PopupMenuItem(
+                    value: 'recent',
+                    child: Text('Recent workspaces'),
+                  ),
+                  PopupMenuItem(
                     value: 'workspace',
                     child: Text('Open workspace   Ctrl+Shift+O'),
                   ),
@@ -813,6 +1182,66 @@ class _StudioShellState extends State<StudioShell> {
                   PopupMenuItem(
                     value: 'close',
                     child: Text('Close tab   Ctrl+W'),
+                  ),
+                ],
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Editor operations',
+                child: const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: Text('Edit'),
+                ),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'find':
+                      _search();
+                      break;
+                    case 'replace':
+                      _search(replaceMode: true);
+                      break;
+                    case 'line':
+                      _goToLine();
+                      break;
+                    case 'completion':
+                      _autocomplete();
+                      break;
+                    case 'zoomIn':
+                      _changeFontSize(_editorFontSize + 1);
+                      break;
+                    case 'zoomOut':
+                      _changeFontSize(_editorFontSize - 1);
+                      break;
+                    case 'settings':
+                      _settings();
+                      break;
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'find', child: Text('Find   Ctrl+F')),
+                  PopupMenuItem(
+                    value: 'replace',
+                    child: Text('Replace   Ctrl+H'),
+                  ),
+                  PopupMenuItem(
+                    value: 'line',
+                    child: Text('Go to line   Ctrl+G'),
+                  ),
+                  PopupMenuItem(
+                    value: 'completion',
+                    child: Text('Suggestions   Ctrl+Space'),
+                  ),
+                  PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: 'zoomIn',
+                    child: Text('Increase editor font'),
+                  ),
+                  PopupMenuItem(
+                    value: 'zoomOut',
+                    child: Text('Decrease editor font'),
+                  ),
+                  PopupMenuItem(
+                    value: 'settings',
+                    child: Text('Studio settings'),
                   ),
                 ],
               ),
@@ -1168,7 +1597,7 @@ class _StudioShellState extends State<StudioShell> {
             ),
             const SizedBox(width: 18),
           ],
-          const Text('Studio 0.2.0-dev', style: TextStyle(fontSize: 11)),
+          const Text('Studio 0.3.0-dev', style: TextStyle(fontSize: 11)),
         ],
       ),
     );
@@ -1178,6 +1607,20 @@ class _StudioShellState extends State<StudioShell> {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.space, control: true):
+            _autocomplete,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+            _search(),
+        const SingleActivator(LogicalKeyboardKey.keyH, control: true): () =>
+            _search(replaceMode: true),
+        const SingleActivator(LogicalKeyboardKey.keyG, control: true):
+            _goToLine,
+        const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
+            _changeFontSize(_editorFontSize + 1),
+        const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
+            _changeFontSize(_editorFontSize - 1),
+        const SingleActivator(LogicalKeyboardKey.digit0, control: true): () =>
+            _changeFontSize(14),
         const SingleActivator(LogicalKeyboardKey.f7, shift: true): _buildAs,
         const SingleActivator(
           LogicalKeyboardKey.keyS,
@@ -1304,6 +1747,8 @@ class _StudioShellState extends State<StudioShell> {
                                       : CodeEditor(
                                           key: ValueKey(_active!.path),
                                           document: _active!,
+                                          fontSize: _editorFontSize,
+                                          diagnostics: _diagnostics,
                                         ),
                                 ),
                                 if (_showPanel &&
@@ -1351,6 +1796,12 @@ class _StudioShellState extends State<StudioShell> {
 
   @override
   void dispose() {
+    _sessionTimer?.cancel();
+
+    if (widget.detectCompiler) {
+      windowManager.removeListener(this);
+    }
+
     _compilerSession.dispose();
 
     for (final document in _documents) {
