@@ -1,0 +1,520 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../../core/services/debugger_service.dart';
+
+class DebuggerPanel extends StatefulWidget {
+  final String sourcePath;
+
+  const DebuggerPanel({super.key, required this.sourcePath});
+
+  @override
+  State<DebuggerPanel> createState() => _DebuggerPanelState();
+}
+
+class _DebuggerPanelState extends State<DebuggerPanel> {
+  final debugger = StudioDebugger();
+
+  final input = TextEditingController();
+
+  final sourceScroll = ScrollController();
+
+  String? displayedFile;
+  List<String> sourceLines = [];
+
+  int selectedFrame = 0;
+
+  Map<String, dynamic>? previousSnapshot;
+
+  @override
+  void initState() {
+    super.initState();
+
+    debugger.addListener(_changed);
+
+    _loadSource(widget.sourcePath);
+
+    unawaited(debugger.start(widget.sourcePath));
+  }
+
+  void _loadSource(String path) {
+    try {
+      final file = File(path);
+
+      displayedFile = file.resolveSymbolicLinksSync();
+
+      sourceLines = file.readAsLinesSync();
+    } catch (_) {
+      displayedFile = path;
+
+      sourceLines = ['Source file is unavailable.'];
+    }
+  }
+
+  void _changed() {
+    if (!mounted) return;
+
+    final snapshot = debugger.snapshot;
+
+    setState(() {
+      if (snapshot != null && !identical(previousSnapshot, snapshot)) {
+        previousSnapshot = snapshot;
+        selectedFrame = 0;
+
+        final location = snapshot['location'];
+
+        if (location is Map && location['file'] is String) {
+          final path = location['file'] as String;
+
+          if (path != displayedFile) {
+            _loadSource(path);
+          }
+
+          if (location['line'] is int) {
+            _scrollTo(location['line'] as int);
+          }
+        }
+      }
+    });
+  }
+
+  void _scrollTo(int line) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !sourceScroll.hasClients) {
+        return;
+      }
+
+      final target = ((line - 4) * 26.0)
+          .clamp(0.0, sourceScroll.position.maxScrollExtent)
+          .toDouble();
+
+      sourceScroll.jumpTo(target);
+    });
+  }
+
+  List<Map> get frames {
+    final value = debugger.snapshot?['callStack'];
+
+    return value is List ? value.whereType<Map>().toList() : [];
+  }
+
+  Map get variables {
+    if (frames.isEmpty || selectedFrame >= frames.length) {
+      return {};
+    }
+
+    final value = frames[selectedFrame]['variables'];
+
+    return value is Map ? value : {};
+  }
+
+  Widget _heading(String text) {
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 1,
+        ),
+      ),
+    );
+  }
+
+  Widget _control(
+    IconData icon,
+    String label,
+    bool enabled,
+    VoidCallback action,
+  ) {
+    return TextButton.icon(
+      onPressed: enabled ? action : null,
+      icon: Icon(icon, size: 19),
+      label: Text(label),
+    );
+  }
+
+  Widget _toolbar() {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _control(
+            Icons.play_arrow,
+            'Continue',
+            debugger.paused,
+            () => debugger.send('continue'),
+          ),
+          _control(
+            Icons.pause,
+            'Pause',
+            debugger.running,
+            () => debugger.send('pause'),
+          ),
+          _control(
+            Icons.arrow_downward,
+            'Step Into',
+            debugger.paused,
+            () => debugger.send('stepInto'),
+          ),
+          _control(
+            Icons.arrow_forward,
+            'Step Over',
+            debugger.paused,
+            () => debugger.send('stepOver'),
+          ),
+          _control(
+            Icons.arrow_upward,
+            'Step Out',
+            debugger.paused,
+            () => debugger.send('stepOut'),
+          ),
+          _control(
+            Icons.stop,
+            'Stop',
+            debugger.active,
+            () => unawaited(debugger.stop()),
+          ),
+          _control(Icons.restart_alt, 'Restart', !debugger.active, () {
+            unawaited(debugger.start(widget.sourcePath));
+          }),
+          _control(
+            Icons.clear_all,
+            'Clear Breakpoints',
+            true,
+            debugger.clearBreakpoints,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sourceView() {
+    final location = debugger.snapshot?['location'];
+
+    final activeLine =
+        debugger.paused && location is Map && location['file'] == displayedFile
+        ? location['line']
+        : null;
+
+    final breakpoints = debugger.breakpoints[displayedFile] ?? <int>{};
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading('SOURCE'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: Text(
+            displayedFile ?? widget.sourcePath,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: ListView.builder(
+            controller: sourceScroll,
+            itemExtent: 26,
+            itemCount: sourceLines.length,
+            itemBuilder: (context, index) {
+              final line = index + 1;
+
+              final isActive = activeLine == line;
+
+              final marked = breakpoints.contains(line);
+
+              return ColoredBox(
+                color: isActive
+                    ? Colors.amber.withValues(alpha: 0.16)
+                    : Colors.transparent,
+                child: Row(
+                  children: [
+                    InkWell(
+                      onTap: () {
+                        final file = displayedFile;
+
+                        if (file != null) {
+                          debugger.toggleBreakpoint(file, line);
+                        }
+                      },
+                      child: SizedBox(
+                        width: 30,
+                        child: Icon(
+                          marked
+                              ? Icons.circle
+                              : isActive
+                              ? Icons.arrow_right
+                              : Icons.circle_outlined,
+                          color: marked
+                              ? Colors.redAccent
+                              : isActive
+                              ? Colors.amber
+                              : Colors.grey,
+                          size: 13,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 40,
+                      child: Text(
+                        '$line',
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Text(
+                          sourceLines[index],
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _variables() {
+    return ListView(
+      children: [
+        for (final entry in variables.entries)
+          ListTile(
+            dense: true,
+            title: Text(entry.key.toString()),
+            subtitle: SelectableText(
+              entry.value.toString(),
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+          ),
+        if (variables.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('No variables available.'),
+          ),
+      ],
+    );
+  }
+
+  Widget _callStack() {
+    return ListView.builder(
+      itemCount: frames.length,
+      itemBuilder: (context, index) {
+        final frame = frames[index];
+
+        final location = frame['location'];
+
+        return ListTile(
+          dense: true,
+          selected: selectedFrame == index,
+          leading: const Icon(Icons.account_tree_outlined, size: 18),
+          title: Text(frame['function'].toString()),
+          subtitle: Text(
+            location is Map
+                ? 'Line ${location['line']}'
+                : 'Instruction '
+                      '${frame['instructionPointer']}',
+          ),
+          onTap: () {
+            setState(() {
+              selectedFrame = index;
+
+              if (location is Map && location['file'] is String) {
+                _loadSource(location['file'] as String);
+
+                if (location['line'] is int) {
+                  _scrollTo(location['line'] as int);
+                }
+              }
+            });
+          },
+        );
+      },
+    );
+  }
+
+  Widget _operandStack() {
+    final values = debugger.snapshot?['operandStack'];
+
+    return ListView(
+      children: [
+        if (values is List)
+          for (var i = 0; i < values.length; i++)
+            ListTile(dense: true, title: SelectableText('$i: ${values[i]}')),
+      ],
+    );
+  }
+
+  Widget _breakpoints() {
+    return ListView(
+      children: [
+        for (final entry in debugger.breakpoints.entries)
+          for (final line in entry.value)
+            ListTile(
+              dense: true,
+              leading: const Icon(
+                Icons.circle,
+                color: Colors.redAccent,
+                size: 13,
+              ),
+              title: Text('Line $line'),
+              subtitle: Text(entry.key, overflow: TextOverflow.ellipsis),
+              trailing: IconButton(
+                tooltip: 'Remove breakpoint',
+                icon: const Icon(Icons.close),
+                onPressed: () {
+                  debugger.toggleBreakpoint(entry.key, line);
+                },
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _inspectionPanel() {
+    return DefaultTabController(
+      length: 4,
+      child: Column(
+        children: [
+          const TabBar(
+            isScrollable: true,
+            tabs: [
+              Tab(text: 'Variables'),
+              Tab(text: 'Call Stack'),
+              Tab(text: 'Operands'),
+              Tab(text: 'Breakpoints'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: [
+                _variables(),
+                _callStack(),
+                _operandStack(),
+                _breakpoints(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _sendInput() {
+    debugger.send('input', {'text': input.text});
+
+    input.clear();
+  }
+
+  Widget _outputPanel() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading('DEBUG OUTPUT'),
+        Expanded(
+          child: SingleChildScrollView(
+            reverse: true,
+            padding: const EdgeInsets.all(12),
+            child: SelectableText(
+              debugger.output,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: TextField(
+            controller: input,
+            enabled: debugger.active,
+            onSubmitted: (_) => _sendInput(),
+            decoration: InputDecoration(
+              hintText: 'Queue program input',
+              suffixIcon: IconButton(
+                onPressed: debugger.active ? _sendInput : null,
+                icon: const Icon(Icons.send),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog.fullscreen(
+      child: SafeArea(
+        child: Column(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('Flexx Debugger'),
+              subtitle: Text('Session: ${debugger.state}'),
+              trailing: IconButton(
+                tooltip: 'Close debugger',
+                icon: const Icon(Icons.close),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                },
+              ),
+            ),
+            const Divider(height: 1),
+            _toolbar(),
+            const Divider(height: 1),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth < 750) {
+                    return Column(
+                      children: [
+                        Expanded(flex: 3, child: _sourceView()),
+                        const Divider(height: 1),
+                        Expanded(flex: 2, child: _inspectionPanel()),
+                      ],
+                    );
+                  }
+
+                  return Row(
+                    children: [
+                      Expanded(flex: 3, child: _sourceView()),
+                      const VerticalDivider(width: 1),
+                      Expanded(flex: 2, child: _inspectionPanel()),
+                    ],
+                  );
+                },
+              ),
+            ),
+            const Divider(height: 1),
+            SizedBox(height: 180, child: _outputPanel()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    debugger.removeListener(_changed);
+
+    debugger.dispose();
+
+    input.dispose();
+    sourceScroll.dispose();
+
+    super.dispose();
+  }
+}

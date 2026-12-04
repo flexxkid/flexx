@@ -1,3 +1,5 @@
+import '../debugger/debugger_panel.dart';
+
 import 'dart:async';
 
 import 'package:window_manager/legacy.dart';
@@ -1082,6 +1084,29 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     document.controller.selection = TextSelection.collapsed(offset: offset);
   }
 
+  Future<void> _startDebugging() async {
+    if (!_canCompile) return;
+
+    final document = _active;
+
+    if (document == null) return;
+
+    if (!document.name.endsWith('.flexx')) {
+      _error('Open a Flexx source file to debug.');
+      return;
+    }
+
+    if (!await _saveForExecution()) return;
+
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => DebuggerPanel(sourcePath: document.path),
+    );
+  }
+
   Widget _toolbar() {
     return SizedBox(
       height: 55,
@@ -1284,6 +1309,13 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: const Text('Run'),
               ),
+
+              TextButton.icon(
+                onPressed: _canCompile ? _startDebugging : null,
+                icon: const Icon(Icons.bug_report_outlined, size: 19),
+                label: const Text('Debug'),
+              ),
+
               TextButton.icon(
                 onPressed: _canCompile
                     ? () => _compilerOperation('build')
@@ -1563,10 +1595,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
                     startupCommand: 'flexx repl',
                   )
                 else
-                  const Center(
-                    child: Text('REPL disabled for testing'),
-                  ),
-
+                  const Center(child: Text('REPL disabled for testing')),
               ],
             ),
           ),
