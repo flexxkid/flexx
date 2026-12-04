@@ -130,7 +130,10 @@ class ModuleResolver {
     try {
       final source = file.readAsStringSync();
 
-      final program = Parser(Lexer(source).scanTokens()).parse();
+      final program = Parser(
+        Lexer(source).scanTokens(),
+        filename: canonical,
+      ).parse();
 
       final names = <Token>[];
       final uniqueNames = <String>{};

@@ -38,3 +38,8 @@ export 'src/modules/module_resolver.dart';
 export 'src/repl/repl_session.dart';
 
 export 'src/repl/input_tracker.dart';
+
+export 'src/debugger/debug_models.dart';
+export 'src/debugger/debug_controller.dart';
+
+export 'src/debugger/debug_protocol.dart';

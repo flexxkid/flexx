@@ -1,5 +1,8 @@
-import '../token/token.dart';
 import 'expression.dart';
+import '../token/token.dart';
+import '../debugger/debug_models.dart';
+
+final statementLocations = Expando<SourceLocation>('Flexx statement locations');
 
 class Program {
   final List<Statement> statements;

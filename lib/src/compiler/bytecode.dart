@@ -1,10 +1,19 @@
 import 'instruction.dart';
+import '../debugger/debug_models.dart';
 
 class Bytecode {
   final List<Instruction> instructions;
   final List<Object?> constants;
 
-  const Bytecode({required this.instructions, required this.constants});
+  final Map<int, SourceLocation> sourceLocations;
+
+  const Bytecode({
+    required this.instructions,
+    required this.constants,
+    this.sourceLocations = const {},
+  });
+
+  SourceLocation? locationAt(int address) => sourceLocations[address];
 
   void disassemble() {
     print('===== FLEXX BYTECODE =====');

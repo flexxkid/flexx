@@ -57,6 +57,10 @@ class Environment {
     throw Exception('Undefined variable "$name".');
   }
 
+  Map<String, Object?> visibleBindings() {
+    return Map.unmodifiable({...?enclosing?.visibleBindings(), ..._values});
+  }
+
   bool contains(String name) {
     return _values.containsKey(name) || (enclosing?.contains(name) ?? false);
   }

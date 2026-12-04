@@ -1,4 +1,5 @@
 import 'function_prototype.dart';
+import '../debugger/debug_models.dart';
 
 import 'dart:convert';
 
@@ -18,6 +19,11 @@ class BytecodeCodec {
     return const JsonEncoder.withIndent('  ').convert({
       'magic': magic,
       'version': formatVersion,
+      if (bytecode.sourceLocations.isNotEmpty)
+        'sourceLocations': {
+          for (final entry in bytecode.sourceLocations.entries)
+            entry.key.toString(): entry.value.toJson(),
+        },
       'constants': bytecode.constants.map(_encodeConstant).toList(),
       'instructions': bytecode.instructions.map((instruction) {
         return {
@@ -79,7 +85,45 @@ class BytecodeCodec {
       instructions.add(Instruction(matches.first, raw['operand']));
     }
 
-    final bytecode = Bytecode(instructions: instructions, constants: constants);
+    final locations = <int, SourceLocation>{};
+
+    final rawLocations = document['sourceLocations'];
+
+    if (rawLocations != null) {
+      if (rawLocations is! Map<String, dynamic>) {
+        throw const FormatException('Invalid source map.');
+      }
+
+      for (final entry in rawLocations.entries) {
+        final address = int.tryParse(entry.key);
+        final value = entry.value;
+
+        if (address == null ||
+            address < 0 ||
+            address >= instructions.length ||
+            value is! Map<String, dynamic> ||
+            value['file'] is! String ||
+            (value['file'] as String).isEmpty ||
+            value['line'] is! int ||
+            (value['line'] as int) < 1 ||
+            value['column'] is! int ||
+            (value['column'] as int) < 1) {
+          throw const FormatException('Invalid source location.');
+        }
+
+        locations[address] = SourceLocation(
+          file: value['file'] as String,
+          line: value['line'] as int,
+          column: value['column'] as int,
+        );
+      }
+    }
+
+    final bytecode = Bytecode(
+      instructions: instructions,
+      constants: constants,
+      sourceLocations: Map.unmodifiable(locations),
+    );
 
     validate(bytecode);
 
@@ -127,6 +171,16 @@ class BytecodeCodec {
   void validate(Bytecode bytecode) {
     final instructions = bytecode.instructions;
     final constants = bytecode.constants;
+
+    for (final entry in bytecode.sourceLocations.entries) {
+      if (entry.key < 0 ||
+          entry.key >= instructions.length ||
+          entry.value.file.isEmpty ||
+          entry.value.line < 1 ||
+          entry.value.column < 1) {
+        throw const FormatException('Invalid source location.');
+      }
+    }
 
     if (instructions.isEmpty) {
       throw const FormatException('Bytecode contains no instructions.');

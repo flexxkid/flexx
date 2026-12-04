@@ -1,3 +1,4 @@
+import 'package:flexx/src/debugger/debug_console.dart';
 import 'package:flexx/src/repl/repl_console.dart';
 
 import 'dart:convert';
@@ -17,10 +18,12 @@ Usage:
   flexx check <file.flexx|file.fxb> [--json]
   flexx inspect <file.flexx|file.fxb>
   flexx repl
+  flexx debug <file.flexx|file.fxb>
   flexx --version
   flexx --help
 
 Commands:
+  debug     Start a JSON debugger session.
   repl      Start the interactive Flexx console.
   run       Execute source or compiled bytecode.
   build     Compile source into a bytecode artifact.
@@ -31,6 +34,17 @@ Commands:
 ''';
 
 Future<void> main(List<String> args) async {
+  if (args.isNotEmpty && args.first == 'debug') {
+    if (args.length != 2) {
+      stderr.writeln('Usage: flexx debug <file.flexx|file.fxb>');
+      exitCode = 64;
+      return;
+    }
+
+    exitCode = await DebugConsole().run(args[1]);
+    return;
+  }
+
   if (args.length == 1 && args.first == 'repl') {
     ReplConsole().run();
     return;

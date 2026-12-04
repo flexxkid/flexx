@@ -1,4 +1,6 @@
 import '../runtime/collections.dart';
+import '../debugger/debug_models.dart';
+import '../debugger/debug_controller.dart';
 import '../compiler/function_prototype.dart';
 import '../runtime/builtins.dart';
 import '../runtime/compiled_function.dart';
@@ -12,6 +14,7 @@ class _CallFrame {
   final Environment scopeRoot;
   final int instructionPointer;
   final int stackBase;
+  final String function;
 
   const _CallFrame({
     required this.bytecode,
@@ -19,6 +22,7 @@ class _CallFrame {
     required this.scopeRoot,
     required this.instructionPointer,
     required this.stackBase,
+    required this.function,
   });
 }
 
@@ -38,6 +42,8 @@ class VirtualMachine {
 
   int _instructionPointer = 0;
   bool _halted = false;
+  bool _busy = false;
+  String _function = '<main>';
 
   VirtualMachine({
     Environment? environment,
@@ -54,7 +60,8 @@ class VirtualMachine {
 
   List<Object?> get stack => List.unmodifiable(_stack);
 
-  void run(Bytecode bytecode) {
+  void _initialize(Bytecode bytecode) {
+    _function = '<main>';
     _stack.clear();
     _frames.clear();
     _stackBase = 0;
@@ -63,313 +70,437 @@ class VirtualMachine {
     _instructionPointer = 0;
     _halted = false;
     _currentEnvironment = environment;
+  }
 
-    while (!_halted) {
-      if (_instructionPointer >= _bytecode.instructions.length) {
-        throw StateError('Execution reached the end without HALT.');
+  void run(Bytecode bytecode) {
+    if (_busy) {
+      throw StateError('VM is already executing.');
+    }
+
+    _busy = true;
+
+    try {
+      _initialize(bytecode);
+
+      while (!_halted) {
+        _executeInstruction();
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  String _debugValue(Object? value, [int depth = 0]) {
+    if (value is List) {
+      if (depth >= 2) {
+        return '<list: ${value.length}>';
       }
 
-      final instruction = _bytecode.instructions[_instructionPointer++];
+      return '[${value.take(20).map((v) => _debugValue(v, depth + 1)).join(', ')}]';
+    }
 
-      switch (instruction.opcode) {
-        case OpCode.buildList:
-          final count = instruction.operand;
+    if (value is Map) {
+      if (depth >= 2) {
+        return '<map: ${value.length}>';
+      }
 
-          if (count is! int ||
-              count < 0 ||
-              count > _stack.length - _stackBase) {
-            throw StateError('Invalid list element count.');
+      return '{${value.entries.take(20).map((e) => '${_debugValue(e.key, depth + 1)}: '
+          '${_debugValue(e.value, depth + 1)}').join(', ')}}';
+    }
+
+    final text = value.toString();
+
+    return text.length > 300 ? '${text.substring(0, 300)}...' : text;
+  }
+
+  Map<String, String> _debugBindings(Environment env) => {
+    for (final entry in env.visibleBindings().entries)
+      if (entry.value is! NativeFunction && !entry.key.startsWith('@'))
+        entry.key: _debugValue(entry.value),
+  };
+
+  DebugSnapshot _snapshot(DebugController controller, int address) {
+    return DebugSnapshot(
+      state: controller.state,
+      reason: controller.reason,
+      location: _bytecode.locationAt(address),
+      instructionPointer: address,
+      callStack: [
+        DebugFrame(
+          function: _function,
+          instructionPointer: address,
+          location: _bytecode.locationAt(address),
+          variables: _debugBindings(_currentEnvironment),
+        ),
+        for (final frame in _frames.reversed)
+          DebugFrame(
+            function: frame.function,
+            instructionPointer: frame.instructionPointer - 1,
+            location: frame.bytecode.locationAt(frame.instructionPointer - 1),
+            variables: _debugBindings(frame.environment),
+          ),
+      ],
+      operandStack: _stack.map((v) => _debugValue(v)).toList(),
+    );
+  }
+
+  Future<void> debugRun(
+    Bytecode bytecode, {
+    required DebugController controller,
+    required Future<void> Function(DebugSnapshot) onPause,
+    void Function(DebugSnapshot, Object)? onFailure,
+    bool pauseOnEntry = true,
+  }) async {
+    if (_busy) {
+      throw StateError('VM is already executing.');
+    }
+
+    controller.start(pauseOnEntry: pauseOnEntry);
+
+    _busy = true;
+
+    var address = 0;
+
+    try {
+      _initialize(bytecode);
+
+      var count = 0;
+
+      while (!_halted && !controller.stopRequested) {
+        address = _instructionPointer;
+
+        if (controller.beforeInstruction(
+          location: _bytecode.locationAt(address),
+          callDepth: _frames.length,
+          instructionAddress: address,
+        )) {
+          await onPause(_snapshot(controller, address));
+
+          if (controller.stopRequested) break;
+
+          if (controller.isPaused) {
+            throw StateError('Pause callback must resume or stop execution.');
           }
+        }
 
-          final elements = List<Object?>.filled(count, null);
+        _executeInstruction();
 
-          for (var i = count - 1; i >= 0; i--) {
-            elements[i] = _pop();
-          }
+        if (++count % 256 == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
 
-          _push(elements.toList());
-          break;
+      controller.complete();
+    } catch (error) {
+      controller.fail();
 
-        case OpCode.buildMap:
-          final count = instruction.operand;
+      onFailure?.call(_snapshot(controller, address), error);
 
-          if (count is! int ||
-              count < 0 ||
-              count > (_stack.length - _stackBase) ~/ 2) {
-            throw StateError('Invalid dictionary entry count.');
-          }
+      rethrow;
+    } finally {
+      _busy = false;
+    }
+  }
 
-          final entries = <MapEntry<Object?, Object?>>[];
+  void _executeInstruction() {
+    if (_instructionPointer >= _bytecode.instructions.length) {
+      throw StateError('Execution reached the end without HALT.');
+    }
 
-          for (var i = 0; i < count; i++) {
-            final value = _pop();
-            final key = FlexxCollections.key(_pop());
+    final instruction = _bytecode.instructions[_instructionPointer++];
 
-            entries.add(MapEntry(key, value));
-          }
+    switch (instruction.opcode) {
+      case OpCode.buildList:
+        final count = instruction.operand;
 
-          _push(Map<Object?, Object?>.fromEntries(entries.reversed));
+        if (count is! int || count < 0 || count > _stack.length - _stackBase) {
+          throw StateError('Invalid list element count.');
+        }
 
-          break;
+        final elements = List<Object?>.filled(count, null);
 
-        case OpCode.getIndex:
-          final index = _pop();
-          final target = _pop();
+        for (var i = count - 1; i >= 0; i--) {
+          elements[i] = _pop();
+        }
 
-          _push(FlexxCollections.get(target, index));
-          break;
+        _push(elements.toList());
+        break;
 
-        case OpCode.setIndex:
+      case OpCode.buildMap:
+        final count = instruction.operand;
+
+        if (count is! int ||
+            count < 0 ||
+            count > (_stack.length - _stackBase) ~/ 2) {
+          throw StateError('Invalid dictionary entry count.');
+        }
+
+        final entries = <MapEntry<Object?, Object?>>[];
+
+        for (var i = 0; i < count; i++) {
           final value = _pop();
-          final index = _pop();
-          final target = _pop();
+          final key = FlexxCollections.key(_pop());
 
-          _push(FlexxCollections.set(target, index, value));
+          entries.add(MapEntry(key, value));
+        }
 
-          break;
+        _push(Map<Object?, Object?>.fromEntries(entries.reversed));
 
-        case OpCode.defineFunction:
-          final index = instruction.operand;
+        break;
 
-          if (index is! int ||
-              index < 0 ||
-              index >= _bytecode.constants.length) {
-            throw StateError('Invalid function index.');
-          }
+      case OpCode.getIndex:
+        final index = _pop();
+        final target = _pop();
 
-          final prototype = _bytecode.constants[index];
+        _push(FlexxCollections.get(target, index));
+        break;
 
-          if (prototype is! FunctionPrototype) {
-            throw StateError('Invalid function prototype.');
-          }
+      case OpCode.setIndex:
+        final value = _pop();
+        final index = _pop();
+        final target = _pop();
 
-          _currentEnvironment.define(
-            prototype.name,
-            CompiledFunction(prototype, _currentEnvironment),
-          );
+        _push(FlexxCollections.set(target, index, value));
 
-          break;
+        break;
 
-        case OpCode.defineConstant:
-          final name = instruction.operand;
+      case OpCode.defineFunction:
+        final index = instruction.operand;
 
-          if (name is! String) {
-            throw StateError('Invalid constant name.');
-          }
+        if (index is! int || index < 0 || index >= _bytecode.constants.length) {
+          throw StateError('Invalid function index.');
+        }
 
-          _currentEnvironment.defineConstant(name, _pop());
+        final prototype = _bytecode.constants[index];
 
-          break;
+        if (prototype is! FunctionPrototype) {
+          throw StateError('Invalid function prototype.');
+        }
 
-        case OpCode.call:
-          final count = instruction.operand;
+        _currentEnvironment.define(
+          prototype.name,
+          CompiledFunction(prototype, _currentEnvironment),
+        );
 
-          if (count is! int || count < 0) {
-            throw StateError('Invalid argument count.');
-          }
+        break;
 
-          _call(count);
-          break;
+      case OpCode.defineConstant:
+        final name = instruction.operand;
 
-        case OpCode.returnValue:
-          _returnFromFunction();
-          break;
+        if (name is! String) {
+          throw StateError('Invalid constant name.');
+        }
 
-        case OpCode.positive:
-          _push(_number(_pop()));
-          break;
+        _currentEnvironment.defineConstant(name, _pop());
 
-        case OpCode.constant:
-          final index = instruction.operand;
+        break;
 
-          if (index is! int ||
-              index < 0 ||
-              index >= _bytecode.constants.length) {
-            throw StateError('Invalid constant index: $index');
-          }
+      case OpCode.call:
+        final count = instruction.operand;
 
-          _push(_bytecode.constants[index]);
-          break;
+        if (count is! int || count < 0) {
+          throw StateError('Invalid argument count.');
+        }
 
-        case OpCode.pop:
-          _pop();
-          break;
+        _call(count);
+        break;
 
-        case OpCode.duplicate:
-          if (_stack.length <= _stackBase) {
-            throw StateError('Cannot duplicate an empty stack.');
-          }
+      case OpCode.returnValue:
+        _returnFromFunction();
+        break;
 
-          _push(_stack.last);
-          break;
+      case OpCode.positive:
+        _push(_number(_pop()));
+        break;
 
-        case OpCode.defineGlobal:
-          final name = instruction.operand;
+      case OpCode.constant:
+        final index = instruction.operand;
 
-          if (name is! String) {
-            throw StateError('Invalid global variable name: $name');
-          }
+        if (index is! int || index < 0 || index >= _bytecode.constants.length) {
+          throw StateError('Invalid constant index: $index');
+        }
 
-          _currentEnvironment.define(name, _pop());
-          break;
+        _push(_bytecode.constants[index]);
+        break;
 
-        case OpCode.getGlobal:
-          final name = instruction.operand;
+      case OpCode.pop:
+        _pop();
+        break;
 
-          if (name is! String) {
-            throw StateError('Invalid global variable name: $name');
-          }
+      case OpCode.duplicate:
+        if (_stack.length <= _stackBase) {
+          throw StateError('Cannot duplicate an empty stack.');
+        }
 
-          _push(_currentEnvironment.get(name));
-          break;
+        _push(_stack.last);
+        break;
 
-        case OpCode.setGlobal:
-          final name = instruction.operand;
+      case OpCode.defineGlobal:
+        final name = instruction.operand;
 
-          if (name is! String) {
-            throw StateError('Invalid global variable name: $name');
-          }
+        if (name is! String) {
+          throw StateError('Invalid global variable name: $name');
+        }
 
-          _currentEnvironment.assign(name, _pop());
-          break;
+        _currentEnvironment.define(name, _pop());
+        break;
 
-        case OpCode.add:
-          final right = _pop();
-          final left = _pop();
+      case OpCode.getGlobal:
+        final name = instruction.operand;
 
-          if (left is String || right is String) {
-            _push('$left$right');
-          } else {
-            _push(_number(left) + _number(right));
-          }
-          break;
+        if (name is! String) {
+          throw StateError('Invalid global variable name: $name');
+        }
 
-        case OpCode.subtract:
-          final right = _number(_pop());
-          final left = _number(_pop());
-          _push(left - right);
-          break;
+        _push(_currentEnvironment.get(name));
+        break;
 
-        case OpCode.multiply:
-          final right = _number(_pop());
-          final left = _number(_pop());
-          _push(left * right);
-          break;
+      case OpCode.setGlobal:
+        final name = instruction.operand;
 
-        case OpCode.divide:
-          final right = _number(_pop());
-          final left = _number(_pop());
-          _push(left / right);
-          break;
+        if (name is! String) {
+          throw StateError('Invalid global variable name: $name');
+        }
 
-        case OpCode.modulo:
-          final right = _number(_pop());
-          final left = _number(_pop());
-          _push(left % right);
-          break;
+        _currentEnvironment.assign(name, _pop());
+        break;
 
-        case OpCode.negate:
-          _push(-_number(_pop()));
-          break;
+      case OpCode.add:
+        final right = _pop();
+        final left = _pop();
 
-        case OpCode.equal:
-          final right = _pop();
-          final left = _pop();
-          _push(left == right);
-          break;
+        if (left is String || right is String) {
+          _push('$left$right');
+        } else {
+          _push(_number(left) + _number(right));
+        }
+        break;
 
-        case OpCode.notEqual:
-          final right = _pop();
-          final left = _pop();
-          _push(left != right);
-          break;
+      case OpCode.subtract:
+        final right = _number(_pop());
+        final left = _number(_pop());
+        _push(left - right);
+        break;
 
-        case OpCode.greater:
-          final right = _number(_pop());
-          final left = _number(_pop());
-          _push(left > right);
-          break;
+      case OpCode.multiply:
+        final right = _number(_pop());
+        final left = _number(_pop());
+        _push(left * right);
+        break;
 
-        case OpCode.greaterEqual:
-          final right = _number(_pop());
-          final left = _number(_pop());
-          _push(left >= right);
-          break;
+      case OpCode.divide:
+        final right = _number(_pop());
+        final left = _number(_pop());
+        _push(left / right);
+        break;
 
-        case OpCode.less:
-          final right = _number(_pop());
-          final left = _number(_pop());
-          _push(left < right);
-          break;
+      case OpCode.modulo:
+        final right = _number(_pop());
+        final left = _number(_pop());
+        _push(left % right);
+        break;
 
-        case OpCode.lessEqual:
-          final right = _number(_pop());
-          final left = _number(_pop());
-          _push(left <= right);
-          break;
+      case OpCode.negate:
+        _push(-_number(_pop()));
+        break;
 
-        case OpCode.not:
-          _push(!_truthy(_pop()));
-          break;
+      case OpCode.equal:
+        final right = _pop();
+        final left = _pop();
+        _push(left == right);
+        break;
 
-        case OpCode.print:
-          onPrint(_pop());
-          break;
+      case OpCode.notEqual:
+        final right = _pop();
+        final left = _pop();
+        _push(left != right);
+        break;
 
-        case OpCode.jump:
-          _instructionPointer = _jumpTarget(
-            instruction.operand,
-            _bytecode.instructions.length,
-          );
-          break;
+      case OpCode.greater:
+        final right = _number(_pop());
+        final left = _number(_pop());
+        _push(left > right);
+        break;
 
-        case OpCode.jumpIfFalse:
-          final target = _jumpTarget(
-            instruction.operand,
-            _bytecode.instructions.length,
-          );
+      case OpCode.greaterEqual:
+        final right = _number(_pop());
+        final left = _number(_pop());
+        _push(left >= right);
+        break;
 
-          final condition = _pop();
+      case OpCode.less:
+        final right = _number(_pop());
+        final left = _number(_pop());
+        _push(left < right);
+        break;
 
-          if (!_truthy(condition)) {
-            _instructionPointer = target;
-          }
-          break;
+      case OpCode.lessEqual:
+        final right = _number(_pop());
+        final left = _number(_pop());
+        _push(left <= right);
+        break;
 
-        case OpCode.loop:
-          _instructionPointer = _jumpTarget(
-            instruction.operand,
-            _bytecode.instructions.length,
-          );
-          break;
+      case OpCode.not:
+        _push(!_truthy(_pop()));
+        break;
 
-        case OpCode.enterScope:
-          _currentEnvironment = Environment(enclosing: _currentEnvironment);
-          break;
+      case OpCode.print:
+        onPrint(_pop());
+        break;
 
-        case OpCode.exitScope:
-          final enclosing = _currentEnvironment.enclosing;
+      case OpCode.jump:
+        _instructionPointer = _jumpTarget(
+          instruction.operand,
+          _bytecode.instructions.length,
+        );
+        break;
 
-          if (enclosing == null || identical(_currentEnvironment, _scopeRoot)) {
-            throw StateError('Cannot exit the global scope.');
-          }
+      case OpCode.jumpIfFalse:
+        final target = _jumpTarget(
+          instruction.operand,
+          _bytecode.instructions.length,
+        );
 
-          _currentEnvironment = enclosing;
-          break;
+        final condition = _pop();
 
-        case OpCode.halt:
-          if (_frames.isNotEmpty) {
-            throw StateError('Unexpected HALT inside function.');
-          }
+        if (!_truthy(condition)) {
+          _instructionPointer = target;
+        }
+        break;
 
-          _halted = true;
-          break;
+      case OpCode.loop:
+        _instructionPointer = _jumpTarget(
+          instruction.operand,
+          _bytecode.instructions.length,
+        );
+        break;
 
-        default:
-          throw UnsupportedError(
-            'VM instruction not implemented: ${instruction.opcode}',
-          );
-      }
+      case OpCode.enterScope:
+        _currentEnvironment = Environment(enclosing: _currentEnvironment);
+        break;
+
+      case OpCode.exitScope:
+        final enclosing = _currentEnvironment.enclosing;
+
+        if (enclosing == null || identical(_currentEnvironment, _scopeRoot)) {
+          throw StateError('Cannot exit the global scope.');
+        }
+
+        _currentEnvironment = enclosing;
+        break;
+
+      case OpCode.halt:
+        if (_frames.isNotEmpty) {
+          throw StateError('Unexpected HALT inside function.');
+        }
+
+        _halted = true;
+        break;
+
+      default:
+        throw UnsupportedError(
+          'VM instruction not implemented: ${instruction.opcode}',
+        );
     }
   }
 
@@ -422,11 +553,13 @@ class VirtualMachine {
         scopeRoot: _scopeRoot,
         instructionPointer: _instructionPointer,
         stackBase: _stackBase,
+        function: _function,
       ),
     );
 
     _stackBase = _stack.length;
     _bytecode = prototype.bytecode;
+    _function = prototype.name;
     _instructionPointer = 0;
     _currentEnvironment = localEnvironment;
     _scopeRoot = localEnvironment;
@@ -444,6 +577,7 @@ class VirtualMachine {
     final frame = _frames.removeLast();
 
     _bytecode = frame.bytecode;
+    _function = frame.function;
     _currentEnvironment = frame.environment;
     _scopeRoot = frame.scopeRoot;
     _instructionPointer = frame.instructionPointer;

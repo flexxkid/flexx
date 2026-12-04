@@ -1,0 +1,19 @@
+Flexx {
+
+    fn calculateArea(radius) {
+
+        let squared = radius * radius;
+
+        let area = PI * squared;
+
+        return area;
+    }
+
+    let radius = 7;
+
+    let result = calculateArea(radius);
+
+    print "Circle radius: " + radius;
+
+    print "Circle area: " + result;
+}

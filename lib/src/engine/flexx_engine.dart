@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../modules/module_resolver.dart';
 import '../semantic/semantic_analyzer.dart';
 import '../compiler/bytecode.dart';
@@ -19,7 +21,10 @@ class FlexxEngine {
   }) {
     final tokens = Lexer(source).scanTokens();
 
-    final parsed = Parser(tokens).parse();
+    final parsed = Parser(
+      tokens,
+      filename: File(filename).absolute.path,
+    ).parse();
 
     final program = ModuleResolver().resolve(parsed, filename: filename);
 

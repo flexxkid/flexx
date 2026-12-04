@@ -1,4 +1,5 @@
 import '../diagnostics/diagnostic.dart';
+import '../debugger/debug_models.dart';
 import '../ast/expression.dart';
 import '../ast/statement.dart';
 import '../token/token.dart';
@@ -11,7 +12,9 @@ class Parser {
   int _loopDepth = 0;
   int _syntheticId = 0;
 
-  Parser(this.tokens);
+  final String filename;
+
+  Parser(this.tokens, {this.filename = 'main.flexx'});
 
   Program parse() {
     _consume(
@@ -35,6 +38,25 @@ class Parser {
   }
 
   Statement _statement() {
+    final token = _peek();
+    final statement = _parseStatement();
+
+    final location = SourceLocation(
+      file: filename,
+      line: token.line,
+      column: token.column,
+    );
+
+    statementLocations[statement] = location;
+
+    if (statement is ExportStatement) {
+      statementLocations[statement.declaration] = location;
+    }
+
+    return statement;
+  }
+
+  Statement _parseStatement() {
     if (_match(TokenType.importKeyword)) {
       final path = _consume(TokenType.string, 'Expected module path.');
 

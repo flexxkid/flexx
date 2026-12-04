@@ -1,4 +1,5 @@
 import 'function_prototype.dart';
+import '../debugger/debug_models.dart';
 import '../ast/expression.dart';
 import '../ast/statement.dart';
 import '../token/token_type.dart';
@@ -19,10 +20,14 @@ class Compiler {
   int _scopeDepth = 0;
 
   final List<Instruction> _instructions = [];
+  final Map<int, SourceLocation> _locations = {};
+  SourceLocation? _location;
   final List<Object?> _constants = [];
 
   Bytecode compile(Program program) {
     _instructions.clear();
+    _locations.clear();
+    _location = null;
     _loops.clear();
     _scopeDepth = 0;
     _constants.clear();
@@ -36,11 +41,14 @@ class Compiler {
     return Bytecode(
       instructions: List.unmodifiable(_instructions),
       constants: List.unmodifiable(_constants),
+      sourceLocations: Map.unmodifiable(_locations),
     );
   }
 
   Bytecode compileFunction(List<Statement> statements) {
     _instructions.clear();
+    _locations.clear();
+    _location = null;
     _loops.clear();
     _scopeDepth = 0;
     _constants.clear();
@@ -59,10 +67,23 @@ class Compiler {
     return Bytecode(
       instructions: List.unmodifiable(_instructions),
       constants: List.unmodifiable(_constants),
+      sourceLocations: Map.unmodifiable(_locations),
     );
   }
 
   void _compileStatement(Statement statement) {
+    final previous = _location;
+
+    _location = statementLocations[statement] ?? previous;
+
+    try {
+      _compileStatementBody(statement);
+    } finally {
+      _location = previous;
+    }
+  }
+
+  void _compileStatementBody(Statement statement) {
     if (statement is ForStatement) {
       _compileFor(statement);
       return;
@@ -548,6 +569,12 @@ class Compiler {
   }
 
   void _emit(OpCode opcode, [Object? operand]) {
+    final location = _location;
+
+    if (location != null) {
+      _locations[_instructions.length] = location;
+    }
+
     _instructions.add(Instruction(opcode, operand));
   }
 
