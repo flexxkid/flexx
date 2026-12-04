@@ -1,3 +1,4 @@
+import '../diagnostics/diagnostic.dart';
 import '../token/token.dart';
 import '../token/token_type.dart';
 
@@ -6,16 +7,40 @@ class Lexer {
 
   int _current = 0;
   int _start = 0;
+
   int _line = 1;
   int _column = 1;
+
+  int _startLine = 1;
+  int _startColumn = 1;
 
   final List<Token> _tokens = [];
 
   Lexer(this.source);
 
+  final keywords = {
+    'Flexx': TokenType.flexx,
+    'print': TokenType.print,
+    'let': TokenType.let,
+    'if': TokenType.ifKeyword,
+    'else': TokenType.elseKeyword,
+    'while': TokenType.whileKeyword,
+    'true': TokenType.trueKeyword,
+    'false': TokenType.falseKeyword,
+  };
+
   List<Token> scanTokens() {
+    _current = 0;
+    _start = 0;
+    _line = 1;
+    _column = 1;
+    _tokens.clear();
+
     while (!_isAtEnd()) {
       _start = _current;
+      _startLine = _line;
+      _startColumn = _column;
+
       _scanToken();
     }
 
@@ -23,14 +48,13 @@ class Lexer {
       Token(type: TokenType.eof, lexeme: '', line: _line, column: _column),
     );
 
-    return _tokens;
+    return List<Token>.unmodifiable(_tokens);
   }
 
   void _scanToken() {
     final character = _advance();
 
     switch (character) {
-      // Arithmetic operators
       case '+':
         _addToken(TokenType.plus);
         break;
@@ -44,14 +68,19 @@ class Lexer {
         break;
 
       case '/':
-        _addToken(TokenType.divide);
+        if (_match('/')) {
+          _lineComment();
+        } else if (_match('*')) {
+          _blockComment();
+        } else {
+          _addToken(TokenType.divide);
+        }
         break;
 
       case '%':
         _addToken(TokenType.modulo);
         break;
 
-      // Assignment / comparison
       case '=':
         _addToken(_match('=') ? TokenType.equal : TokenType.assign);
         break;
@@ -68,7 +97,6 @@ class Lexer {
         _addToken(_match('=') ? TokenType.lessEqual : TokenType.less);
         break;
 
-      // Logical operators
       case '&':
         if (_match('&')) {
           _addToken(TokenType.and);
@@ -85,7 +113,6 @@ class Lexer {
         }
         break;
 
-      // Delimiters
       case ';':
         _addToken(TokenType.semicolon);
         break;
@@ -122,18 +149,12 @@ class Lexer {
         _addToken(TokenType.rightBracket);
         break;
 
-      // Whitespace
       case ' ':
       case '\r':
       case '\t':
-        break;
-
       case '\n':
-        _line++;
-        _column = 1;
         break;
 
-      // String
       case '"':
         _string();
         break;
@@ -149,26 +170,35 @@ class Lexer {
     }
   }
 
-  // ------------------------------------------------------------
-  // Strings
-  // ------------------------------------------------------------
+  void _lineComment() {
+    while (!_isAtEnd() && _peek() != '\n') {
+      _advance();
+    }
+  }
 
-  void _string() {
-    while (!_isAtEnd() && _peek() != '"') {
-      if (_peek() == '\n') {
-        _line++;
-        _column = 1;
+  void _blockComment() {
+    while (!_isAtEnd()) {
+      if (_peek() == '*' && _peekNext() == '/') {
+        _advance();
+        _advance();
+        return;
       }
 
       _advance();
     }
 
-    if (_isAtEnd()) {
-      _error('Unterminated string.');
-      return;
+    _error('Unterminated block comment.', code: 'FLX1002');
+  }
+
+  void _string() {
+    while (!_isAtEnd() && _peek() != '"') {
+      _advance();
     }
 
-    // Consume closing quote.
+    if (_isAtEnd()) {
+      _error('Unterminated string.', code: 'FLX1003');
+    }
+
     _advance();
 
     final value = source.substring(_start + 1, _current - 1);
@@ -176,99 +206,59 @@ class Lexer {
     _addToken(TokenType.string, value);
   }
 
-  // ------------------------------------------------------------
-  // Numbers
-  // ------------------------------------------------------------
-
   void _number() {
-    while (!_isAtEnd() && _isDigit(_peek())) {
+    while (_isDigit(_peek())) {
       _advance();
     }
 
-    // Decimal number.
     if (_peek() == '.' && _isDigit(_peekNext())) {
       _advance();
 
-      while (!_isAtEnd() && _isDigit(_peek())) {
+      while (_isDigit(_peek())) {
         _advance();
       }
     }
 
     final text = source.substring(_start, _current);
 
-    final value = double.parse(text);
-
-    _addToken(TokenType.number, value);
+    _addToken(TokenType.number, double.parse(text));
   }
 
-  // ------------------------------------------------------------
-  // Identifiers and keywords
-  // ------------------------------------------------------------
-
   void _identifier() {
-    while (!_isAtEnd() && _isAlphaNumeric(_peek())) {
+    while (_isAlphaNumeric(_peek())) {
       _advance();
     }
 
     final text = source.substring(_start, _current);
 
-    final type = keywords[text];
-
-    if (type != null) {
-      _addToken(type);
-    } else {
-      _addToken(TokenType.identifier);
-    }
+    _addToken(keywords[text] ?? TokenType.identifier);
   }
 
-  // ------------------------------------------------------------
-  // Keywords
-  // ------------------------------------------------------------
-  final keywords = {
-    'Flexx': TokenType.flexx,
-    'print': TokenType.print,
-    'let': TokenType.let,
-    'if': TokenType.ifKeyword,
-    'else': TokenType.elseKeyword,
-    'while': TokenType.whileKeyword,
-    'true': TokenType.trueKeyword,
-    'false': TokenType.falseKeyword,
-  };
-
-  // ------------------------------------------------------------
-  // Character handling
-  // ------------------------------------------------------------
-
   String _advance() {
-    final character = source[_current];
+    final character = source[_current++];
 
-    _current++;
-    _column++;
+    if (character == '\n') {
+      _line++;
+      _column = 1;
+    } else {
+      _column++;
+    }
 
     return character;
   }
 
   bool _match(String expected) {
-    if (_isAtEnd()) {
+    if (_isAtEnd() || source[_current] != expected) {
       return false;
     }
 
-    if (source[_current] != expected) {
-      return false;
-    }
-
-    _current++;
-    _column++;
+    _advance();
 
     return true;
   }
 
   String _peek() {
-    if (_isAtEnd()) {
-      return '\u0000';
-    }
-
-    return source[_current];
+    return _isAtEnd() ? '\u0000' : source[_current];
   }
 
   String _peekNext() {
@@ -279,17 +269,19 @@ class Lexer {
     return source[_current + 1];
   }
 
-  bool _isAtEnd() {
-    return _current >= source.length;
-  }
+  bool _isAtEnd() => _current >= source.length;
 
   bool _isDigit(String character) {
-    return character.codeUnitAt(0) >= 48 && character.codeUnitAt(0) <= 57;
+    final code = character.codeUnitAt(0);
+
+    return code >= 48 && code <= 57;
   }
 
   bool _isAlpha(String character) {
-    return (character.codeUnitAt(0) >= 65 && character.codeUnitAt(0) <= 90) ||
-        (character.codeUnitAt(0) >= 97 && character.codeUnitAt(0) <= 122) ||
+    final code = character.codeUnitAt(0);
+
+    return (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
         character == '_';
   }
 
@@ -297,32 +289,26 @@ class Lexer {
     return _isAlpha(character) || _isDigit(character);
   }
 
-  // ------------------------------------------------------------
-  // Token creation
-  // ------------------------------------------------------------
-
   void _addToken(TokenType type, [Object? literal]) {
-    final text = source.substring(_start, _current);
-
     _tokens.add(
       Token(
         type: type,
-        lexeme: text,
+        lexeme: source.substring(_start, _current),
         literal: literal,
-        line: _line,
-        column: _column - (_current - _start),
+        line: _startLine,
+        column: _startColumn,
       ),
     );
   }
 
-  // ------------------------------------------------------------
-  // Errors
-  // ------------------------------------------------------------
-
-  void _error(String message) {
-    throw FormatException(
-      'Lexer error at line $_line, '
-      'column $_column: $message',
+  Never _error(String message, {String code = 'FLX1001'}) {
+    throw FlexxDiagnostic(
+      code: code,
+      stage: DiagnosticStage.lexer,
+      description:
+          'Lexer error at line $_startLine, column $_startColumn: $message',
+      line: _startLine,
+      column: _startColumn,
     );
   }
 }

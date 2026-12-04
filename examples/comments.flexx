@@ -1,0 +1,34 @@
+/*
+    Flexx comment support demonstration.
+
+    This program verifies that comments do not
+    interfere with compilation or execution.
+*/
+
+Flexx {
+
+    // Declare variables.
+    let first = 100;
+    let second = 20;
+
+    let sum = first + second;
+    let quotient = first / second;
+
+    print "Sum: " + sum;
+    print "Quotient: " + quotient;
+
+    /*
+        Calculate the area of a circle
+        using the built-in PI constant.
+    */
+
+    let radius = 7;
+    let area = PI * radius * radius;
+
+    print "Circle area: " + area;
+
+    print "// This is a string, not a comment.";
+    print "/* This is also a string. */";
+
+    // End of program.
+}

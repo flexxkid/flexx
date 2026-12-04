@@ -1,3 +1,4 @@
+import '../diagnostics/diagnostic.dart';
 import '../ast/expression.dart';
 import '../ast/statement.dart';
 import '../token/token.dart';
@@ -350,9 +351,14 @@ class Parser {
     return tokens[_current - 1];
   }
 
-  Exception _error(Token token, String message) {
-    return FormatException(
-      '$message Line ${token.line}, column ${token.column}.',
+  FlexxDiagnostic _error(Token token, String message) {
+    return FlexxDiagnostic(
+      code: 'FLX2001',
+      stage: DiagnosticStage.parser,
+      description: message,
+      line: token.line,
+      column: token.column,
+      length: token.lexeme.isEmpty ? 1 : token.lexeme.length,
     );
   }
 }
