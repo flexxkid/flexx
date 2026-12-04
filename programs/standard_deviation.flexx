@@ -1,0 +1,67 @@
+Flexx {
+    let number1 = 4;
+    let number2 = 7;
+    let number3 = 8;
+    let number4 = 10;
+    let number5 = 12;
+    let number6 = 15;
+    let number7 = 17;
+    let number8 = 20;
+    let number9 = 22;
+    let number10 = 25;
+
+    let sum = number1 + number2 + number3 + number4 + number5
+            + number6 + number7 + number8 + number9 + number10;
+
+    let mean = sum / 10;
+
+    print "";
+    print "NUMBER OF VALUES: 10";
+    print "SUM: " + sum;
+    print "MEAN: " + mean;
+
+    let squaredDeviationSum = 0;
+
+    squaredDeviationSum = squaredDeviationSum + (number1 - mean) * (number1 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number2 - mean) * (number2 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number3 - mean) * (number3 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number4 - mean) * (number4 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number5 - mean) * (number5 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number6 - mean) * (number6 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number7 - mean) * (number7 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number8 - mean) * (number8 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number9 - mean) * (number9 - mean);
+    squaredDeviationSum = squaredDeviationSum + (number10 - mean) * (number10 - mean);
+
+    print "";
+    print "SUM OF SQUARED DEVIATIONS: " + squaredDeviationSum;
+
+    let populationVariance = squaredDeviationSum / 10;
+    let sampleVariance = squaredDeviationSum / 9;
+
+    let populationEstimate = populationVariance;
+    let populationIteration = 0;
+
+    while (populationIteration < 20) {
+        populationEstimate = (populationEstimate + populationVariance / populationEstimate) / 2;
+        populationIteration = populationIteration + 1;
+    }
+
+    let sampleEstimate = sampleVariance;
+    let sampleIteration = 0;
+
+    while (sampleIteration < 20) {
+        sampleEstimate = (sampleEstimate + sampleVariance / sampleEstimate) / 2;
+        sampleIteration = sampleIteration + 1;
+    }
+
+    print "";
+    print "POPULATION STATISTICS";
+    print "Population variance: " + populationVariance;
+    print "Population standard deviation: " + populationEstimate;
+
+    print "";
+    print "SAMPLE STATISTICS";
+    print "Sample variance: " + sampleVariance;
+    print "Sample standard deviation: " + sampleEstimate;
+}

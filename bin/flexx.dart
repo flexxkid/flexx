@@ -15,13 +15,14 @@ Future<void> main(List<String> args) async {
   final file = File(args.single);
 
   if (!await file.exists()) {
-    stderr.writeln('Flexx file not found: ${args.single}');
+    stderr.writeln('Flexx error: File not found: ${args.single}');
     exitCode = 66;
     return;
   }
 
   try {
     final source = await file.readAsString();
+
     final tokens = Lexer(source).scanTokens();
     final program = Parser(tokens).parse();
     final bytecode = Compiler().compile(program);

@@ -1,7 +1,4 @@
 Flexx {
-  print "================================";
-  print "       FLEXX AREA CALCULATOR";
-  print "================================";
 
   let length = 10;
   let width = 5;
@@ -53,8 +50,4 @@ Flexx {
     currentSide = currentSide + 1;
   }
 
-  print "";
-  print "================================";
-  print "       CALCULATIONS COMPLETE";
-  print "================================";
 }

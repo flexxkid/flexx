@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+
+SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
+PROJECT_DIR="$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)"
+
+cd "$PROJECT_DIR" || exit 1
+
+exec dart run bin/flexx.dart "$@"

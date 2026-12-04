@@ -1,6 +1,5 @@
 class Environment {
   final Environment? enclosing;
-
   final Map<String, Object?> _values = {};
 
   Environment({this.enclosing}) {
