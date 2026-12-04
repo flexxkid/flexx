@@ -86,7 +86,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     'Open a workspace to begin development.',
   ];
 
-  static const _panels = ['TERMINAL', 'OUTPUT', 'PROBLEMS', 'BYTECODE'];
+  static const _panels = ['TERMINAL', 'OUTPUT', 'PROBLEMS', 'BYTECODE', 'REPL'];
 
   @override
   void initState() {
@@ -1556,6 +1556,17 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
                     ),
                   ),
                 ),
+                if (widget.detectCompiler)
+                  StudioTerminal(
+                    key: ValueKey('repl:$_workspace'),
+                    workspace: _workspace,
+                    startupCommand: 'flexx repl',
+                  )
+                else
+                  const Center(
+                    child: Text('REPL disabled for testing'),
+                  ),
+
               ],
             ),
           ),

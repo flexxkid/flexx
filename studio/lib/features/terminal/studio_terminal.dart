@@ -8,8 +8,9 @@ import 'package:xterm/xterm.dart';
 
 class StudioTerminal extends StatefulWidget {
   final String? workspace;
+  final String? startupCommand;
 
-  const StudioTerminal({super.key, required this.workspace});
+  const StudioTerminal({super.key, required this.workspace, this.startupCommand,});
 
   @override
   State<StudioTerminal> createState() => _StudioTerminalState();
@@ -43,6 +44,12 @@ class _StudioTerminalState extends State<StudioTerminal> {
       );
 
       _pty = pty;
+
+      final command = widget.startupCommand;
+
+      if (command != null) {
+        pty.write(utf8.encode('$command\n'));
+      }
 
       _subscription = pty.output
           .cast<List<int>>()

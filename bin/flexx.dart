@@ -1,9 +1,11 @@
+import 'package:flexx/src/repl/repl_console.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flexx/flexx.dart';
 
-const version = '0.6.0-dev';
+const version = '0.7.0-dev';
 
 const usage = '''
 Flexx Programming Language
@@ -14,10 +16,12 @@ Usage:
   flexx build <file.flexx> [-o output.fxb]
   flexx check <file.flexx|file.fxb> [--json]
   flexx inspect <file.flexx|file.fxb>
+  flexx repl
   flexx --version
   flexx --help
 
 Commands:
+  repl      Start the interactive Flexx console.
   run       Execute source or compiled bytecode.
   build     Compile source into a bytecode artifact.
   check     Validate source or compiled bytecode.
@@ -27,6 +31,11 @@ Commands:
 ''';
 
 Future<void> main(List<String> args) async {
+  if (args.length == 1 && args.first == 'repl') {
+    ReplConsole().run();
+    return;
+  }
+
   if (args.isEmpty) {
     stderr.writeln(usage);
     exitCode = 64;

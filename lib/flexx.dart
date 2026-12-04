@@ -34,3 +34,7 @@ export 'src/runtime/standard_library.dart';
 export 'src/semantic/semantic_analyzer.dart';
 
 export 'src/modules/module_resolver.dart';
+
+export 'src/repl/repl_session.dart';
+
+export 'src/repl/input_tracker.dart';
