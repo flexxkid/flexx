@@ -50,3 +50,49 @@
 - Installation and uninstallation verified.
 - Documentation verified against actual functionality.
 - Production desktop build verified.
+
+## Build 10A.1 — Language Grammar Audit
+
+Status: In progress
+
+### Audit coverage
+
+- Program structure and delimiter validation.
+- Numeric expressions and operator precedence.
+- String literals, escapes and comment handling.
+- Variable declarations and assignment syntax.
+- Function declarations and invocation.
+- Collection syntax and indexing.
+- Conditional statements and nested loops.
+- Structured diagnostic accuracy.
+- Source mapping and debugger compatibility.
+
+### Regression test files
+
+- test/audit/language_grammar_audit_test.dart
+- test/audit/diagnostic_audit_test.dart
+- test/audit/source_mapping_audit_test.dart
+
+### Acceptance conditions
+
+All supported grammar cases must execute correctly.
+Malformed programs must produce controlled diagnostics.
+Source positions must remain accurate.
+No existing compiler or Studio regression may be introduced.
+
+Findings must be investigated before marking this phase complete.
+
+### Build 10A.1 — Final Result
+
+Status: PASSED
+
+- All 65 language, diagnostic and source mapping audit tests passed.
+- Compiler static analysis passed.
+- Complete compiler regression suite passed.
+- All 88 Studio regression tests passed.
+- Git diff validation passed.
+
+Finding:
+The nested function source mapping test incorrectly expected
+line 4 instead of line 3. The test expectation was corrected.
+No compiler implementation change was required.
