@@ -1,0 +1,52 @@
+# Flexx Production Audit Register
+
+## Severity classification
+
+| Severity | Definition |
+|---|---|
+| Critical | Data loss, security compromise or unusable application |
+| High | Incorrect execution or failure of a core feature |
+| Medium | Functional inconsistency or significant usability issue |
+| Low | Minor usability, presentation or maintenance issue |
+
+## Audit register
+
+| ID | Component | Finding or investigation | Severity | Status |
+|---|---|---|---|---|
+| FLX-001 | Studio | Legacy window management API | Medium | Open |
+| FLX-002 | Editor | Wrapped-line gutter alignment | Medium | Open |
+| FLX-003 | Debugger | Breakpoint relocation after edits | Medium | Open |
+| FLX-004 | Debugger | Interactive input handling | High | Open |
+| FLX-005 | Debugger | Process startup and shutdown races | High | Open |
+| FLX-006 | Editor | Mutation commands during debugging | High | Open |
+| FLX-007 | Editor | Unsaved document protection | High | Investigate |
+| FLX-008 | Filesystem | Atomic saves and external modifications | High | Investigate |
+| FLX-009 | Compiler | Numeric and collection edge cases | High | Investigate |
+| FLX-010 | Modules | Import validation and diagnostic attribution | Medium | Investigate |
+| FLX-011 | Optimizer | Runtime semantic equivalence | High | Investigate |
+| FLX-012 | Runtime | Resource exhaustion and recursion | High | Investigate |
+| FLX-013 | Bytecode | Malformed artifact validation | High | Investigate |
+| FLX-014 | Studio | Responsive layout across screen sizes | Medium | Investigate |
+| FLX-015 | Studio | Keyboard shortcut consistency | Medium | Investigate |
+| FLX-016 | Dependencies | Compatibility and maintenance assessment | Medium | Open |
+| FLX-017 | Terminal | Child process cleanup | High | Investigate |
+| FLX-018 | Studio | Session restoration and persistence races | Medium | Investigate |
+| FLX-019 | Packaging | Installation and uninstallation reliability | High | Investigate |
+| FLX-020 | Documentation | Accuracy of language and IDE instructions | Medium | Investigate |
+| FLX-021 | Studio | Debugger and compiler operation coordination | High | Investigate |
+| FLX-022 | Studio | Optimization cancellation and output safety | High | Investigate |
+
+## Release acceptance criteria
+
+- No unresolved critical defects.
+- No unresolved high-severity defects.
+- Zero static analysis errors.
+- Zero static analysis warnings.
+- Complete automated regression suite passes.
+- Source and bytecode execution parity verified.
+- Optimized and unoptimized execution parity verified.
+- Debugger lifecycle verified.
+- Native filesystem dialogs verified.
+- Installation and uninstallation verified.
+- Documentation verified against actual functionality.
+- Production desktop build verified.

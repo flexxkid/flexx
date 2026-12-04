@@ -3,10 +3,97 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'compiler_service.dart';
 
 class StudioDebugger extends ChangeNotifier {
+  StudioDebugger({this.persistBreakpoints = false});
+
+  final bool persistBreakpoints;
+
+  late final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
+
+  static const _breakpointKey = 'studio.debugger.breakpoints';
+
+  Future<void> _pendingSave = Future<void>.value();
+
+  bool _restored = false;
+
+  Future<void> restoreBreakpoints() async {
+    if (!persistBreakpoints || _restored || _disposed) {
+      return;
+    }
+
+    try {
+      final raw = await _preferences.getString(_breakpointKey);
+
+      if (_disposed) return;
+
+      if (raw != null) {
+        importBreakpoints(raw);
+      }
+
+      _restored = true;
+    } catch (exception) {
+      if (!_disposed) {
+        _append('Breakpoint restoration failed: $exception');
+      }
+    }
+  }
+
+  String exportBreakpoints() {
+    return jsonEncode({
+      for (final entry in _breakpoints.entries)
+        entry.key: (entry.value.toList()..sort()),
+    });
+  }
+
+  void importBreakpoints(String source) {
+    final decoded = jsonDecode(source);
+
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid breakpoint document.');
+    }
+
+    final restored = <String, Set<int>>{};
+
+    for (final entry in decoded.entries) {
+      if (entry.key.isEmpty || entry.value is! List) continue;
+
+      final lines = (entry.value as List)
+          .whereType<int>()
+          .where((line) => line > 0)
+          .toSet();
+
+      if (lines.isNotEmpty) {
+        restored[entry.key] = lines;
+      }
+    }
+
+    _breakpoints
+      ..clear()
+      ..addAll(restored);
+
+    _changed();
+  }
+
+  void _persistBreakpoints() {
+    if (!persistBreakpoints || _disposed) return;
+
+    final data = exportBreakpoints();
+
+    _pendingSave = _pendingSave.then((_) async {
+      try {
+        await _preferences.setString(_breakpointKey, data);
+      } catch (exception) {
+        if (!_disposed) {
+          _append('Breakpoint persistence failed: $exception');
+        }
+      }
+    });
+  }
+
   Process? _process;
 
   bool _disposed = false;
@@ -50,6 +137,7 @@ class StudioDebugger extends ChangeNotifier {
     if (active || _disposed) return;
 
     _starting = true;
+    _stopping = false;
     state = 'starting';
     output = '';
     error = null;
@@ -64,19 +152,28 @@ class StudioDebugger extends ChangeNotifier {
         throw StateError('Flexx compiler is not installed.');
       }
 
-      if (_disposed) return;
+      if (_disposed || _stopping) {
+        state = 'stopped';
+        return;
+      }
 
       final source = File(sourcePath);
 
       final canonical = await source.resolveSymbolicLinks();
+
+      if (_disposed || _stopping) {
+        state = 'stopped';
+        return;
+      }
 
       final process = await Process.start(executable, [
         'debug',
         canonical,
       ], workingDirectory: source.parent.path);
 
-      if (_disposed) {
+      if (_disposed || _stopping) {
         process.kill();
+        state = 'stopped';
         return;
       }
 
@@ -240,6 +337,7 @@ class StudioDebugger extends ChangeNotifier {
       send('setBreakpoint', {'file': file, 'line': line});
     }
 
+    _persistBreakpoints();
     _changed();
   }
 
@@ -248,13 +346,23 @@ class StudioDebugger extends ChangeNotifier {
 
     send('clearBreakpoints');
 
+    _persistBreakpoints();
     _changed();
   }
 
   Future<void> stop() async {
     final process = _process;
 
-    if (process == null || _stopping) return;
+    if (_stopping) return;
+
+    if (_starting && process == null) {
+      _stopping = true;
+      state = 'stopping';
+      _changed();
+      return;
+    }
+
+    if (process == null) return;
 
     _stopping = true;
 

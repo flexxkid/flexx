@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:flexx/flexx.dart';
 
-const version = '0.7.0-dev';
+const version = '0.8.0-dev';
 
 const usage = '''
 Flexx Programming Language

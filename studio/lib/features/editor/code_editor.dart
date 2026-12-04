@@ -1,3 +1,4 @@
+import 'debugger_gutter.dart';
 import '../../core/models/compiler_diagnostic.dart';
 import 'flexx_input_formatter.dart';
 
@@ -8,6 +9,11 @@ import '../../core/models/editor_document.dart';
 import '../../core/theme/studio_theme.dart';
 
 class CodeEditor extends StatelessWidget {
+  final bool readOnly;
+  final Set<int> breakpoints;
+  final int? executionLine;
+  final ValueChanged<int>? onToggleBreakpoint;
+
   final EditorDocument document;
   final double fontSize;
   final List<CompilerDiagnostic> diagnostics;
@@ -15,6 +21,11 @@ class CodeEditor extends StatelessWidget {
   const CodeEditor({
     super.key,
     required this.document,
+    this.readOnly = false,
+    this.breakpoints = const <int>{},
+    this.executionLine,
+    this.onToggleBreakpoint,
+
     this.fontSize = 14,
     this.diagnostics = const [],
   });
@@ -37,34 +48,51 @@ class CodeEditor extends StatelessWidget {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                width: 54,
-                child: ClipRect(
-                  child: AnimatedBuilder(
-                    animation: Listenable.merge([
-                      document.controller,
-                      document.scrollController,
-                    ]),
-                    builder: (context, child) {
-                      final offset = document.scrollController.hasClients
-                          ? document.scrollController.offset
-                          : 0.0;
+              if (onToggleBreakpoint != null)
+                DebuggerGutter(
+                  lineCount: document.lineCount,
+                  currentLine: document.line,
+                  scrollController: document.scrollController,
+                  fontSize: fontSize,
+                  executionLine: executionLine,
+                  breakpoints: breakpoints,
+                  errorLines: {
+                    for (final diagnostic in diagnostics)
+                      if (diagnostic.file == document.path &&
+                          diagnostic.severity == 'error')
+                        diagnostic.line,
+                  },
+                  onToggleBreakpoint: onToggleBreakpoint!,
+                )
+              else
+                SizedBox(
+                  width: 54,
+                  child: ClipRect(
+                    child: AnimatedBuilder(
+                      animation: Listenable.merge([
+                        document.controller,
+                        document.scrollController,
+                      ]),
+                      builder: (context, child) {
+                        final offset = document.scrollController.hasClients
+                            ? document.scrollController.offset
+                            : 0.0;
 
-                      return CustomPaint(
-                        painter: _LineNumberPainter(
-                          lineCount: document.lineCount,
-                          currentLine: document.line,
-                          scrollOffset: offset,
-                          lineHeight: lineHeight,
-                          color: StudioTheme.muted(context),
-                          activeColor: StudioTheme.accent,
-                          errorLines: errorLines,
-                        ),
-                      );
-                    },
+                        return CustomPaint(
+                          painter: _LineNumberPainter(
+                            lineCount: document.lineCount,
+                            currentLine: document.line,
+                            scrollOffset: offset,
+                            lineHeight: lineHeight,
+                            color: StudioTheme.muted(context),
+                            activeColor: StudioTheme.accent,
+                            errorLines: errorLines,
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ),
-              ),
               VerticalDivider(width: 1, color: Theme.of(context).dividerColor),
               Expanded(
                 child: CallbackShortcuts(
@@ -90,6 +118,7 @@ class CodeEditor extends StatelessWidget {
                     },
                   },
                   child: TextField(
+                    readOnly: readOnly,
                     key: ValueKey('editor:${document.path}'),
                     controller: document.controller,
                     scrollController: document.scrollController,

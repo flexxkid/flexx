@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -7,15 +9,28 @@ import '../../core/services/debugger_service.dart';
 
 class DebuggerPanel extends StatefulWidget {
   final String sourcePath;
+  final StudioDebugger? session;
+  final bool autoStart;
+  final bool embedded;
+  final VoidCallback? onClose;
 
-  const DebuggerPanel({super.key, required this.sourcePath});
+  const DebuggerPanel({
+    super.key,
+    required this.sourcePath,
+    this.session,
+    this.autoStart = true,
+    this.embedded = false,
+    this.onClose,
+  });
 
   @override
   State<DebuggerPanel> createState() => _DebuggerPanelState();
 }
 
 class _DebuggerPanelState extends State<DebuggerPanel> {
-  final debugger = StudioDebugger();
+  late final StudioDebugger debugger;
+
+  bool get _ownsDebugger => widget.session == null;
 
   final input = TextEditingController();
 
@@ -32,11 +47,50 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
   void initState() {
     super.initState();
 
+    debugger = widget.session ?? StudioDebugger(persistBreakpoints: true);
+
     debugger.addListener(_changed);
 
     _loadSource(widget.sourcePath);
 
-    unawaited(debugger.start(widget.sourcePath));
+    if (widget.autoStart) {
+      unawaited(_initializeDebugger());
+    }
+  }
+
+  void _closeDebugger() {
+    if (widget.embedded) {
+      widget.onClose?.call();
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _initializeDebugger() async {
+    await debugger.restoreBreakpoints();
+
+    if (!mounted) return;
+
+    await debugger.start(widget.sourcePath);
+  }
+
+  void _debugCommand(String command) {
+    if (debugger.paused) {
+      debugger.send(command);
+    }
+  }
+
+  void _toggleCurrentBreakpoint() {
+    final location = debugger.snapshot?['location'];
+
+    if (location is Map &&
+        location['file'] is String &&
+        location['line'] is int) {
+      debugger.toggleBreakpoint(
+        location['file'] as String,
+        location['line'] as int,
+      );
+    }
   }
 
   void _loadSource(String path) {
@@ -456,61 +510,85 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog.fullscreen(
-      child: SafeArea(
-        child: Column(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.bug_report_outlined),
-              title: const Text('Flexx Debugger'),
-              subtitle: Text('Session: ${debugger.state}'),
-              trailing: IconButton(
-                tooltip: 'Close debugger',
-                icon: const Icon(Icons.close),
-                onPressed: () {
-                  Navigator.of(context).pop();
-                },
-              ),
+    final content = SafeArea(
+      child: Column(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('Flexx Debugger'),
+            subtitle: Text('Session: ${debugger.state}'),
+            trailing: IconButton(
+              tooltip: 'Close debugger',
+              icon: const Icon(Icons.close),
+              onPressed: _closeDebugger,
             ),
-            const Divider(height: 1),
-            _toolbar(),
-            const Divider(height: 1),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  if (constraints.maxWidth < 750) {
-                    return Column(
-                      children: [
-                        Expanded(flex: 3, child: _sourceView()),
-                        const Divider(height: 1),
-                        Expanded(flex: 2, child: _inspectionPanel()),
-                      ],
-                    );
-                  }
-
-                  return Row(
+          ),
+          const Divider(height: 1),
+          _toolbar(),
+          const Divider(height: 1),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < 750) {
+                  return Column(
                     children: [
                       Expanded(flex: 3, child: _sourceView()),
-                      const VerticalDivider(width: 1),
+                      const Divider(height: 1),
                       Expanded(flex: 2, child: _inspectionPanel()),
                     ],
                   );
-                },
-              ),
+                }
+
+                return Row(
+                  children: [
+                    Expanded(flex: 3, child: _sourceView()),
+                    const VerticalDivider(width: 1),
+                    Expanded(flex: 2, child: _inspectionPanel()),
+                  ],
+                );
+              },
             ),
-            const Divider(height: 1),
-            SizedBox(height: 180, child: _outputPanel()),
-          ],
-        ),
+          ),
+          const Divider(height: 1),
+          SizedBox(height: 180, child: _outputPanel()),
+        ],
       ),
     );
+
+    final keyboardContent = CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f6): () =>
+            _debugCommand('continue'),
+
+        const SingleActivator(LogicalKeyboardKey.f9): _toggleCurrentBreakpoint,
+
+        const SingleActivator(LogicalKeyboardKey.f10): () =>
+            _debugCommand('stepOver'),
+
+        const SingleActivator(LogicalKeyboardKey.f11): () =>
+            _debugCommand('stepInto'),
+
+        const SingleActivator(LogicalKeyboardKey.f11, shift: true): () =>
+            _debugCommand('stepOut'),
+
+        const SingleActivator(LogicalKeyboardKey.f5, shift: true): () =>
+            unawaited(debugger.stop()),
+      },
+      child: Focus(autofocus: true, child: content),
+    );
+
+    return widget.embedded
+        ? Material(child: keyboardContent)
+        : Dialog.fullscreen(child: keyboardContent);
   }
 
   @override
   void dispose() {
     debugger.removeListener(_changed);
 
-    debugger.dispose();
+    if (_ownsDebugger) {
+      debugger.dispose();
+    }
 
     input.dispose();
     sourceScroll.dispose();

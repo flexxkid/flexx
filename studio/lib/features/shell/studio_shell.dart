@@ -1,3 +1,5 @@
+import '../optimizer/optimization_dialog.dart';
+import '../../core/models/debugger_workspace.dart';
 import '../debugger/debugger_panel.dart';
 
 import 'dart:async';
@@ -93,6 +95,12 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   @override
   void initState() {
     super.initState();
+
+    _debugWorkspace.addListener(_debugWorkspaceChanged);
+
+    if (widget.detectCompiler) {
+      _debugWorkspace.initialize();
+    }
 
     if (widget.detectCompiler) {
       _detectCompiler();
@@ -387,6 +395,12 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
   @override
   Future<void> onWindowClose() async {
+    if (_debugWorkspace.active) {
+      await _debugWorkspace.stop();
+    }
+
+    if (!mounted) return;
+
     if (_closingApplication || !mounted) return;
 
     _closingApplication = true;
@@ -822,7 +836,9 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     }
   }
 
-  bool get _canCompile {
+  bool get _canCompile => _debugSource == null && _canCompileWithoutDebugger;
+
+  bool get _canCompileWithoutDebugger {
     final document = _active;
 
     return !_executing &&
@@ -1084,31 +1100,196 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     document.controller.selection = TextSelection.collapsed(offset: offset);
   }
 
+  final _debugWorkspace = DebuggerWorkspace();
+
+  String? _debugSource;
+
+  String? _lastDebugLocation;
+
+  int _debugNavigationRevision = 0;
+
+  void _debugWorkspaceChanged() {
+    if (!mounted) return;
+
+    setState(() {});
+
+    final file = _debugWorkspace.executionFile;
+    final line = _debugWorkspace.executionLine;
+    final column = _debugWorkspace.executionColumn ?? 1;
+
+    if (!_debugWorkspace.paused || file == null || line == null) {
+      _lastDebugLocation = null;
+      _debugNavigationRevision++;
+      return;
+    }
+
+    final location = '$file:$line:$column';
+
+    if (_lastDebugLocation == location) return;
+
+    _lastDebugLocation = location;
+
+    final revision = ++_debugNavigationRevision;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || revision != _debugNavigationRevision) {
+        return;
+      }
+
+      _navigateDebugLocation(file, line, column, revision);
+    });
+  }
+
+  Future<void> _navigateDebugLocation(
+    String file,
+    int line,
+    int column,
+    int revision,
+  ) async {
+    if (!mounted ||
+        !_debugWorkspace.paused ||
+        revision != _debugNavigationRevision) {
+      return;
+    }
+
+    if (!File(file).existsSync()) return;
+
+    if (_active?.path != file) {
+      await _openFile(file);
+    }
+
+    if (!mounted ||
+        !_debugWorkspace.paused ||
+        revision != _debugNavigationRevision) {
+      return;
+    }
+
+    final document = _active;
+
+    if (document == null || document.path != file) {
+      return;
+    }
+
+    final text = document.controller.text;
+    final lines = text.split('\n');
+
+    final targetLine = (line - 1).clamp(0, lines.length - 1).toInt();
+
+    var offset = 0;
+
+    for (var i = 0; i < targetLine; i++) {
+      offset += lines[i].length + 1;
+    }
+
+    offset += (column - 1).clamp(0, lines[targetLine].length).toInt();
+
+    document.controller.selection = TextSelection.collapsed(
+      offset: offset.clamp(0, text.length).toInt(),
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          revision != _debugNavigationRevision ||
+          _active != document ||
+          !document.scrollController.hasClients) {
+        return;
+      }
+
+      final controller = document.scrollController;
+
+      final position = ((targetLine - 3) * _editorFontSize * 1.5)
+          .clamp(0.0, controller.position.maxScrollExtent)
+          .toDouble();
+
+      controller.jumpTo(position);
+    });
+  }
+
+  void _toggleEditorBreakpoint() {
+    final document = _active;
+
+    if (document == null || !document.name.toLowerCase().endsWith('.flexx')) {
+      return;
+    }
+
+    _debugWorkspace.toggleBreakpoint(document.path, document.line);
+  }
+
   Future<void> _startDebugging() async {
-    if (!_canCompile) return;
+    if (!_canCompile || _debugSource != null) return;
 
     final document = _active;
 
     if (document == null) return;
 
-    if (!document.name.endsWith('.flexx')) {
+    if (!document.name.toLowerCase().endsWith('.flexx')) {
       _error('Open a Flexx source file to debug.');
       return;
     }
 
     if (!await _saveForExecution()) return;
 
+    if (!mounted || _debugSource != null) return;
+
+    setState(() {
+      _debugSource = document.path;
+    });
+  }
+
+  Future<void> _closeDebugging() async {
+    await _debugWorkspace.stop();
+
     if (!mounted) return;
 
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => DebuggerPanel(sourcePath: document.path),
-    );
+    _debugNavigationRevision++;
+    _lastDebugLocation = null;
+
+    setState(() {
+      _debugSource = null;
+    });
+  }
+
+  bool _optimizerOpen = false;
+
+  Future<void> _optimizeActive() async {
+    if (!_canCompile || _optimizerOpen) return;
+
+    final document = _active;
+
+    if (document == null) return;
+
+    final name = document.name.toLowerCase();
+
+    if (!name.endsWith('.flexx') && !name.endsWith('.fxb')) {
+      _error('Open a Flexx source or bytecode file.');
+      return;
+    }
+
+    _optimizerOpen = true;
+
+    try {
+      if (!await _saveForExecution()) return;
+
+      if (!mounted) return;
+
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => OptimizationDialog(sourcePath: document.path),
+      );
+
+      if (mounted) {
+        setState(() {
+          _revision++;
+        });
+      }
+    } finally {
+      _optimizerOpen = false;
+    }
   }
 
   Widget _toolbar() {
-    return SizedBox(
+    final toolbarContent = SizedBox(
       height: 55,
       child: ColoredBox(
         color: StudioTheme.panel(context),
@@ -1317,6 +1498,12 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
               ),
 
               TextButton.icon(
+                onPressed: _canCompile ? _optimizeActive : null,
+                icon: const Icon(Icons.speed, size: 19),
+                label: const Text('Optimize'),
+              ),
+
+              TextButton.icon(
                 onPressed: _canCompile
                     ? () => _compilerOperation('build')
                     : null,
@@ -1344,21 +1531,31 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
               ),
               const SizedBox(width: 12),
               const VerticalDivider(indent: 12, endIndent: 12),
-              IconButton(
-                tooltip: 'Switch theme',
-                onPressed: widget.onToggleTheme,
-                icon: Icon(
-                  Theme.of(context).brightness == Brightness.dark
-                      ? Icons.light_mode_outlined
-                      : Icons.dark_mode_outlined,
-                  size: 20,
-                ),
-              ),
+
               const SizedBox(width: 12),
             ],
           ),
         ),
       ),
+    );
+
+    return Row(
+      children: [
+        Expanded(child: toolbarContent),
+        SizedBox(
+          width: 48,
+          child: IconButton(
+            tooltip: 'Switch theme',
+            onPressed: widget.onToggleTheme,
+            icon: Icon(
+              Theme.of(context).brightness == Brightness.dark
+                  ? Icons.light_mode_outlined
+                  : Icons.dark_mode_outlined,
+              size: 20,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1637,7 +1834,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
             ),
             const SizedBox(width: 18),
           ],
-          const Text('Studio 0.3.0-dev', style: TextStyle(fontSize: 11)),
+          const Text('Studio 0.4.0-dev', style: TextStyle(fontSize: 11)),
         ],
       ),
     );
@@ -1645,8 +1842,68 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
+    final workspace = _buildWorkspace(context);
+
+    final source = _debugSource;
+
+    if (source == null) return workspace;
+
+    final debugger = DebuggerPanel(
+      key: ValueKey('debugger:$source'),
+      sourcePath: source,
+      session: _debugWorkspace.debugger,
+      embedded: true,
+      onClose: _closeDebugging,
+    );
+
+    return Scaffold(
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= 1100) {
+              return Row(
+                children: [
+                  Expanded(flex: 5, child: workspace),
+                  const VerticalDivider(width: 1),
+                  Expanded(flex: 6, child: debugger),
+                ],
+              );
+            }
+
+            return Column(
+              children: [
+                Expanded(flex: 2, child: workspace),
+                const Divider(height: 1),
+                Expanded(flex: 3, child: debugger),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWorkspace(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
+        const SingleActivator(
+          LogicalKeyboardKey.keyO,
+          control: true,
+          alt: true,
+        ): () {
+          if (_canCompile) {
+            _optimizeActive();
+          }
+        },
+
+        const SingleActivator(LogicalKeyboardKey.f9): _toggleEditorBreakpoint,
+
+        const SingleActivator(LogicalKeyboardKey.f5, control: true): () {
+          if (_canCompile) {
+            _startDebugging();
+          }
+        },
+
         const SingleActivator(LogicalKeyboardKey.space, control: true):
             _autocomplete,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
@@ -1675,7 +1932,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
             _compilerOperation('build'),
         const SingleActivator(LogicalKeyboardKey.f8): () =>
             _compilerOperation('check'),
-        const SingleActivator(LogicalKeyboardKey.f9): () =>
+        const SingleActivator(LogicalKeyboardKey.f9, shift: true): () =>
             _compilerOperation('inspect'),
         const SingleActivator(
           LogicalKeyboardKey.keyO,
@@ -1785,7 +2042,32 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
                                   child: _active == null
                                       ? _welcome()
                                       : CodeEditor(
+                                          readOnly: _debugSource != null,
+
                                           key: ValueKey(_active!.path),
+
+                                          breakpoints: _debugWorkspace
+                                              .breakpointsFor(_active!.path),
+                                          executionLine:
+                                              _debugWorkspace.executionFile ==
+                                                  _active!.path
+                                              ? _debugWorkspace.executionLine
+                                              : null,
+                                          onToggleBreakpoint: (line) {
+                                            final document = _active;
+
+                                            if (document == null ||
+                                                !document.name
+                                                    .toLowerCase()
+                                                    .endsWith('.flexx')) {
+                                              return;
+                                            }
+
+                                            _debugWorkspace.toggleBreakpoint(
+                                              document.path,
+                                              line,
+                                            );
+                                          },
                                           document: _active!,
                                           fontSize: _editorFontSize,
                                           diagnostics: _diagnostics,
@@ -1836,6 +2118,9 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
   @override
   void dispose() {
+    _debugWorkspace.removeListener(_debugWorkspaceChanged);
+    _debugWorkspace.dispose();
+
     _sessionTimer?.cancel();
 
     if (widget.detectCompiler) {
