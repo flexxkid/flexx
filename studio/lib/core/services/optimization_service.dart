@@ -1,5 +1,6 @@
+import 'bounded_process_service.dart';
+
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import '../models/optimization_report.dart';
@@ -52,14 +53,15 @@ class OptimizationService {
         process.kill(ProcessSignal.sigkill);
       }
 
-      final stdoutFuture = process.stdout.transform(const Utf8Decoder()).join();
+      final result = await const BoundedProcessService().collect(
+        process,
+        timeout: const Duration(minutes: 2),
+        outputLimit: 1000000,
+      );
 
-      final stderrFuture = process.stderr.transform(const Utf8Decoder()).join();
-
-      final exitCode = await process.exitCode;
-
-      final output = await stdoutFuture;
-      final errors = await stderrFuture;
+      final exitCode = result.exitCode;
+      final output = result.stdout;
+      final errors = result.stderr;
 
       if (_cancelled || _disposed) {
         throw StateError('Optimization cancelled.');

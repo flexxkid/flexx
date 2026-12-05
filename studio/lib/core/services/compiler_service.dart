@@ -1,3 +1,5 @@
+import 'bounded_process_service.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -10,9 +12,15 @@ class CompilerService {
 
     for (final candidate in candidates) {
       try {
-        final result = await Process.run(candidate, [
+        final process = await Process.start(candidate, [
           '--version',
-        ]).timeout(const Duration(seconds: 5));
+        ], runInShell: false);
+
+        final result = await const BoundedProcessService().collect(
+          process,
+          timeout: const Duration(seconds: 5),
+          outputLimit: 16384,
+        );
 
         if (result.exitCode == 0 &&
             result.stdout.toString().startsWith('Flexx ')) {
@@ -31,9 +39,17 @@ class CompilerService {
 
     if (compiler == null) return null;
 
-    final result = await Process.run(compiler, ['--version']);
+    final process = await Process.start(compiler, [
+      '--version',
+    ], runInShell: false);
 
-    return result.stdout.toString().trim();
+    final result = await const BoundedProcessService().collect(
+      process,
+      timeout: const Duration(seconds: 5),
+      outputLimit: 16384,
+    );
+
+    return result.exitCode == 0 ? result.stdout.trim() : null;
   }
 }
 

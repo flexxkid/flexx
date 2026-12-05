@@ -1,0 +1,11 @@
+Flexx {
+    export const winPoints = 3;
+
+    export let matches = 0;
+
+    export fn calculate(wins, draws) {
+        matches++;
+
+        return wins * winPoints + draws;
+    }
+}

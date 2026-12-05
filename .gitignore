@@ -10,3 +10,61 @@ pubspec.lock
 *.fxb
 dist/
 build/
+
+# Flexx generated files
+**/build/
+**/dist/
+**/.dart_tool/
+**/coverage/
+*.log
+*.tmp
+*.swp
+
+# Local development configuration
+**/.idea/
+**/.vscode/
+**/.cache/
+**/.local/
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.sample
+
+# Credentials and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+**/key.properties
+**/credentials.json
+**/service-account.json
+**/secrets.json
+**/id_rsa
+**/id_ed25519
+
+# Local diagnostic exports
+**/Flexxtextfiles/
+flexx-*-audit.txt
+flexx-*-source.txt
+flexx-*-results.txt
+flexx-*-benchmark.txt
+flexx-*-validation.txt
+
+# Platform-generated files
+.DS_Store
+Thumbs.db
+
+# Generated outputs
+
+# Local development settings
+
+# Environment configuration
+
+# Credentials and signing materials
+
+# Local diagnostic reports
+flexx-*-security-final.txt
+
+# Operating system metadata

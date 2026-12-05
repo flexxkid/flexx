@@ -12,6 +12,51 @@ class BytecodeCodec {
   static const String magic = 'FLEXX_BYTECODE';
   static const int formatVersion = 4;
 
+  static const int maxArtifactCharacters = 32 * 1024 * 1024;
+  static const int maxJsonDepth = 256;
+  static const int maxInstructions = 1000000;
+  static const int maxConstants = 250000;
+
+  void _checkArtifactSize(String source) {
+    if (source.length > maxArtifactCharacters) {
+      throw const FormatException(
+        'Bytecode artifact exceeds the supported size limit.',
+      );
+    }
+
+    var depth = 0;
+    var quoted = false;
+    var escaped = false;
+
+    for (final character in source.codeUnits) {
+      if (quoted) {
+        if (escaped) {
+          escaped = false;
+        } else if (character == 92) {
+          escaped = true;
+        } else if (character == 34) {
+          quoted = false;
+        }
+
+        continue;
+      }
+
+      if (character == 34) {
+        quoted = true;
+      } else if (character == 123 || character == 91) {
+        depth++;
+
+        if (depth > maxJsonDepth) {
+          throw const FormatException(
+            'Bytecode artifact exceeds the supported nesting limit.',
+          );
+        }
+      } else if (character == 125 || character == 93) {
+        depth--;
+      }
+    }
+  }
+
   const BytecodeCodec();
 
   String encode(Bytecode bytecode, {bool isFunction = false}) {
@@ -36,6 +81,8 @@ class BytecodeCodec {
   }
 
   Bytecode decode(String source, {bool isFunction = false}) {
+    _checkArtifactSize(source);
+
     final dynamic document = jsonDecode(source);
 
     if (document is! Map<String, dynamic>) {
@@ -60,6 +107,13 @@ class BytecodeCodec {
     if (rawConstants is! List || rawInstructions is! List) {
       throw const FormatException(
         'Invalid bytecode constants or instructions.',
+      );
+    }
+
+    if (rawConstants.length > maxConstants ||
+        rawInstructions.length > maxInstructions) {
+      throw const FormatException(
+        'Bytecode artifact exceeds supported collection limits.',
       );
     }
 
@@ -180,6 +234,13 @@ class BytecodeCodec {
   void validate(Bytecode bytecode, {bool isFunction = false}) {
     final instructions = bytecode.instructions;
     final constants = bytecode.constants;
+
+    if (constants.length > maxConstants ||
+        instructions.length > maxInstructions) {
+      throw const FormatException(
+        'Bytecode exceeds supported collection limits.',
+      );
+    }
 
     for (final entry in bytecode.sourceLocations.entries) {
       if (entry.key < 0 ||

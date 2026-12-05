@@ -1,0 +1,31 @@
+Flexx {
+    let equipment = [
+        "Compass",
+        "Torch",
+        "Map"
+    ];
+
+    let supplies = {
+        "food": 5,
+        "water": 3
+    };
+
+    fn showInventory(items) {
+        for (let i = 0; i < length(items); i++) {
+            print items[i];
+        }
+    }
+
+    print "Adventure inventory";
+
+    showInventory(equipment);
+
+    supplies["food"] = supplies["food"] - 1;
+
+    print "Food remaining: " + supplies["food"];
+    print "Water remaining: " + supplies["water"];
+
+    if (supplies["food"] > 0) {
+        print "Ready for the next adventure!";
+    }
+}

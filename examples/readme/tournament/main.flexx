@@ -1,0 +1,27 @@
+Flexx {
+    import "scoring.flexx" as scoring;
+
+    let teams = ["Phoenix", "Orbit", "Comet"];
+    let wins = [4, 3, 2];
+    let draws = [1, 2, 3];
+
+    let highestScore = 0;
+    let champion = "";
+
+    for (let i = 0; i < length(teams); i++) {
+        let points = scoring.calculate(
+            wins[i],
+            draws[i]
+        );
+
+        print teams[i] + ": " + points;
+
+        if (points > highestScore) {
+            highestScore = points;
+            champion = teams[i];
+        }
+    }
+
+    print "Champion: " + champion;
+    print "Teams processed: " + scoring.matches;
+}

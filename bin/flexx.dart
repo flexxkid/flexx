@@ -177,7 +177,22 @@ Future<void> main(List<String> args) async {
         final artifact = engine.build(source, filename: filename, strict: true);
 
         await output.parent.create(recursive: true);
-        await output.writeAsString(artifact);
+
+        final temporaryDirectory = await output.absolute.parent.createTemp(
+          '.flexx-build-',
+        );
+
+        try {
+          final temporary = File('${temporaryDirectory.path}/artifact.fxb');
+
+          await temporary.writeAsString(artifact, flush: true);
+
+          await temporary.rename(output.absolute.path);
+        } finally {
+          if (await temporaryDirectory.exists()) {
+            await temporaryDirectory.delete(recursive: true);
+          }
+        }
 
         stdout.writeln('Build successful: ${output.path}');
         break;

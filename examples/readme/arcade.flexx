@@ -1,0 +1,17 @@
+Flexx {
+    let coins = 12;
+    let enemies = 5;
+
+    const coinPoints = 10;
+    const enemyPoints = 25;
+
+    let score = coins * coinPoints
+        + enemies * enemyPoints;
+
+    if (score >= 200) {
+        score += 50;
+        print "Bonus unlocked!";
+    }
+
+    print "Final score: " + score;
+}
