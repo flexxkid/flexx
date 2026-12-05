@@ -304,3 +304,128 @@ Remaining investigations:
 - Imported diagnostic file attribution.
 - Nested declaration validation in non-strict paths.
 - Comprehensive historical bytecode compatibility.
+
+## Build 10A.3A — Bytecode Flow Integrity
+
+### FLX-028 — Missing bytecode control-flow verification
+
+Component: Bytecode codec
+Severity: High
+Status: Corrective implementation supplied
+
+Finding:
+Structural operand validation does not independently establish
+operand stack integrity or consistent lexical scope transitions.
+
+Resolution:
+Introduce abstract interpretation of reachable instruction
+paths, tracking operand stack depth and lexical scope depth.
+
+Validation coverage:
+- Stack underflow.
+- Invalid collection construction.
+- Insufficient function call operands.
+- Invalid lexical scope exits.
+- Inconsistent branch merge states.
+- Stack growth across loop back edges.
+- Scope growth across loop back edges.
+- Valid compiler-generated instruction sequences.
+- Optimized bytecode compatibility.
+- Legacy artifact compatibility.
+
+### FLX-011 — Optimizer semantic equivalence
+
+Status: Expanded regression coverage
+
+Additional tests investigate:
+- Evaluation order.
+- Floating-point behaviour.
+- Runtime errors.
+- Function side effects.
+- Short-circuit evaluation.
+- Mutable closures.
+- Collection identity.
+- Loop control.
+- Artifact serialization.
+
+Final resolution remains subject to complete regression validation.
+
+## Build 10A.3B — Advanced Compiler Correctness
+
+### Build 10A.3A validation
+
+Status: Passed according to local regression confirmation.
+
+### FLX-029 — Execution context validation
+
+Component: Bytecode verifier
+Severity: High
+Status: Corrective implementation supplied
+
+Resolution:
+- Reject top-level return instructions.
+- Reject reachable HALT inside function bodies.
+- Enforce function return stack integrity.
+- Reject main-program termination with unclosed scopes.
+- Preserve valid nested returns and unreachable terminators.
+
+### FLX-030 — Bytecode version integrity
+
+Component: Bytecode codec
+Severity: Medium
+Status: Corrective implementation supplied
+
+Resolution:
+- Require integer artifact version declarations.
+- Reject invalid and unsupported versions.
+- Require format version 4 for buildModuleNamespace.
+- Preserve supported legacy artifact decoding.
+
+### FLX-031 — Execution stability
+
+Component: Virtual machine and optimizer
+Severity: High
+Status: Regression investigation
+
+Coverage:
+- VM recovery after runtime failures.
+- Repeated optimization stability.
+- Artifact serialization stability.
+- Independent execution environments.
+- Independent closure state.
+- Numeric edge cases.
+- Observable side effects.
+
+New regression suites:
+- advanced_bytecode_audit_test.dart
+- execution_stability_audit_test.dart
+
+Final resolution requires complete regression validation.
+
+## Build 10A.3 and 10A.4 — Compiler and Runtime Integrity
+
+Status: Passed following local regression validation.
+
+Completed:
+- Bytecode structural and control-flow verification.
+- Operand stack integrity validation.
+- Execution context validation.
+- Bytecode version enforcement.
+- Historical artifact execution coverage.
+- Optimizer semantic equivalence coverage.
+- Runtime arithmetic and collection validation.
+- Unicode string indexing validation.
+- Function execution and recursion limit validation.
+- Standard library regression coverage.
+- Reduced string indexing allocation overhead.
+
+Performance:
+String indexing uses incremental Unicode rune traversal
+instead of constructing a complete temporary rune list.
+
+Measured benchmark results are retained separately.
+
+Compatibility:
+Bytecode format remains version 4.
+Supported historical artifacts remain readable.
+Debugger protocol remains unchanged.

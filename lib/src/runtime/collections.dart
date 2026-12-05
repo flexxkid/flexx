@@ -13,13 +13,7 @@ class FlexxCollections {
     final result = integer(value);
 
     if (result < 0 || result >= length) {
-      throw RangeError.index(
-        result,
-        List.filled(0, null),
-        'index',
-        null,
-        length,
-      );
+      throw RangeError.range(result, 0, length - 1, 'index');
     }
 
     return result;
@@ -39,11 +33,23 @@ class FlexxCollections {
     }
 
     if (target is String) {
-      final characters = target.runes.toList();
+      final requested = integer(position);
 
-      return String.fromCharCode(
-        characters[index(position, characters.length)],
-      );
+      if (requested < 0) {
+        throw RangeError.value(requested, 'index');
+      }
+
+      var offset = 0;
+
+      for (final character in target.runes) {
+        if (offset == requested) {
+          return String.fromCharCode(character);
+        }
+
+        offset++;
+      }
+
+      throw RangeError.range(requested, 0, offset - 1, 'index');
     }
 
     if (target is Map) {

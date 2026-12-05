@@ -1,3 +1,4 @@
+import 'bytecode_flow_validator.dart';
 import 'function_prototype.dart';
 import '../debugger/debug_models.dart';
 
@@ -13,8 +14,8 @@ class BytecodeCodec {
 
   const BytecodeCodec();
 
-  String encode(Bytecode bytecode) {
-    validate(bytecode);
+  String encode(Bytecode bytecode, {bool isFunction = false}) {
+    validate(bytecode, isFunction: isFunction);
 
     return const JsonEncoder.withIndent('  ').convert({
       'magic': magic,
@@ -34,7 +35,7 @@ class BytecodeCodec {
     });
   }
 
-  Bytecode decode(String source) {
+  Bytecode decode(String source, {bool isFunction = false}) {
     final dynamic document = jsonDecode(source);
 
     if (document is! Map<String, dynamic>) {
@@ -45,10 +46,9 @@ class BytecodeCodec {
       throw const FormatException('Invalid Flexx bytecode signature.');
     }
 
-    if (document['version'] != 1 &&
-        document['version'] != 2 &&
-        document['version'] != 3 &&
-        document['version'] != formatVersion) {
+    final version = document['version'];
+
+    if (version is! int || version < 1 || version > formatVersion) {
       throw FormatException(
         'Unsupported bytecode version: ${document['version']}',
       );
@@ -83,7 +83,15 @@ class BytecodeCodec {
         throw FormatException('Unknown opcode: $name');
       }
 
-      instructions.add(Instruction(matches.first, raw['operand']));
+      final opcode = matches.first;
+
+      if (opcode == OpCode.buildModuleNamespace && version < 4) {
+        throw FormatException(
+          'Opcode ${opcode.name} requires bytecode format 4.',
+        );
+      }
+
+      instructions.add(Instruction(opcode, raw['operand']));
     }
 
     final locations = <int, SourceLocation>{};
@@ -126,7 +134,7 @@ class BytecodeCodec {
       sourceLocations: Map.unmodifiable(locations),
     );
 
-    validate(bytecode);
+    validate(bytecode, isFunction: isFunction);
 
     return bytecode;
   }
@@ -137,7 +145,7 @@ class BytecodeCodec {
         'kind': 'function',
         'name': value.name,
         'parameters': value.parameters,
-        'bytecode': jsonDecode(encode(value.bytecode)),
+        'bytecode': jsonDecode(encode(value.bytecode, isFunction: true)),
       };
     }
 
@@ -165,11 +173,11 @@ class BytecodeCodec {
     return FunctionPrototype(
       name: value['name'] as String,
       parameters: List<String>.from(parameters),
-      bytecode: decode(jsonEncode(value['bytecode'])),
+      bytecode: decode(jsonEncode(value['bytecode']), isFunction: true),
     );
   }
 
-  void validate(Bytecode bytecode) {
+  void validate(Bytecode bytecode, {bool isFunction = false}) {
     final instructions = bytecode.instructions;
     final constants = bytecode.constants;
 
@@ -199,7 +207,7 @@ class BytecodeCodec {
           throw const FormatException('Invalid function declaration.');
         }
 
-        validate(constant.bytecode);
+        validate(constant.bytecode, isFunction: true);
         continue;
       }
 
@@ -284,5 +292,7 @@ class BytecodeCodec {
           }
       }
     }
+
+    const BytecodeFlowValidator().validate(bytecode, isFunction: isFunction);
   }
 }
