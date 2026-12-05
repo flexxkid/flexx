@@ -11,9 +11,7 @@ void main() {
     final depth = BytecodeCodec.maxJsonDepth + 1;
 
     final artifact =
-        List.filled(depth, '[').join() +
-        'null' +
-        List.filled(depth, ']').join();
+        "${List.filled(depth, '[').join()}null${List.filled(depth, ']').join()}";
 
     expect(
       () => codec.decode(artifact),
