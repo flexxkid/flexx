@@ -10,7 +10,11 @@ class StudioTerminal extends StatefulWidget {
   final String? workspace;
   final String? startupCommand;
 
-  const StudioTerminal({super.key, required this.workspace, this.startupCommand,});
+  const StudioTerminal({
+    super.key,
+    required this.workspace,
+    this.startupCommand,
+  });
 
   @override
   State<StudioTerminal> createState() => _StudioTerminalState();
@@ -55,15 +59,19 @@ class _StudioTerminalState extends State<StudioTerminal> {
           .cast<List<int>>()
           .transform(const Utf8Decoder(allowMalformed: true))
           .listen((text) {
+            if (!mounted || !identical(_pty, pty)) return;
+
             _terminal.write(text);
           });
 
       _terminal.onOutput = (data) {
+        if (!mounted || !identical(_pty, pty)) return;
+
         pty.write(utf8.encode(data));
       };
 
       _terminal.onResize = (width, height, _, _) {
-        if (width > 0 && height > 0) {
+        if (mounted && identical(_pty, pty) && width > 0 && height > 0) {
           pty.resize(height, width);
         }
       };
@@ -78,9 +86,20 @@ class _StudioTerminalState extends State<StudioTerminal> {
     }
   }
 
+  void _stopTerminal() {
+    final process = _pty;
+    _pty = null;
+
+    final subscription = _subscription;
+    _subscription = null;
+
+    subscription?.cancel();
+
+    process?.kill(ProcessSignal.sigkill);
+  }
+
   void _restart() {
-    _subscription?.cancel();
-    _pty?.kill(ProcessSignal.sigkill);
+    _stopTerminal();
 
     setState(_start);
   }
@@ -114,8 +133,7 @@ class _StudioTerminalState extends State<StudioTerminal> {
 
   @override
   void dispose() {
-    _subscription?.cancel();
-    _pty?.kill(ProcessSignal.sigkill);
+    _stopTerminal();
 
     super.dispose();
   }

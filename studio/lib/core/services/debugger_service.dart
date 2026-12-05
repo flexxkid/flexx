@@ -100,6 +100,8 @@ class StudioDebugger extends ChangeNotifier {
   bool _starting = false;
   bool _stopping = false;
 
+  Completer<void>? _sessionCompletion;
+
   String state = 'idle';
   String output = '';
   String? error;
@@ -135,6 +137,9 @@ class StudioDebugger extends ChangeNotifier {
 
   Future<void> start(String sourcePath) async {
     if (active || _disposed) return;
+
+    final completion = Completer<void>();
+    _sessionCompletion = completion;
 
     _starting = true;
     _stopping = false;
@@ -172,7 +177,10 @@ class StudioDebugger extends ChangeNotifier {
       ], workingDirectory: source.parent.path);
 
       if (_disposed || _stopping) {
-        process.kill();
+        process.kill(ProcessSignal.sigkill);
+
+        await process.exitCode;
+
         state = 'stopped';
         return;
       }
@@ -216,6 +224,12 @@ class StudioDebugger extends ChangeNotifier {
     } finally {
       _starting = false;
       _stopping = false;
+
+      if (!completion.isCompleted) {
+        completion.complete();
+      }
+
+      _sessionCompletion = null;
 
       _changed();
     }
@@ -351,29 +365,37 @@ class StudioDebugger extends ChangeNotifier {
   }
 
   Future<void> stop() async {
-    final process = _process;
+    final completion = _sessionCompletion;
 
-    if (_stopping) return;
+    if (_stopping) {
+      if (completion != null) {
+        await completion.future;
+      }
 
-    if (_starting && process == null) {
-      _stopping = true;
-      state = 'stopping';
-      _changed();
       return;
     }
 
-    if (process == null) return;
+    if (!active) return;
+
+    final process = _process;
 
     _stopping = true;
-
-    send('stop');
+    state = 'stopping';
 
     _changed();
 
-    try {
-      await process.exitCode.timeout(const Duration(seconds: 2));
-    } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
+    if (process != null) {
+      send('stop');
+
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        process.kill(ProcessSignal.sigkill);
+      }
+    }
+
+    if (completion != null) {
+      await completion.future;
     }
   }
 

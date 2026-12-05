@@ -1,3 +1,4 @@
+import '../services/atomic_file_service.dart';
 import '../../features/editor/flexx_highlighter.dart';
 
 import 'dart:io';
@@ -10,6 +11,11 @@ class EditorDocument {
   final ScrollController scrollController = ScrollController();
 
   String _savedContent;
+  bool _saving = false;
+
+  bool get isSaving => _saving;
+
+  static const _fileService = AtomicFileService();
 
   EditorDocument({required this.path, required String content})
     : controller = FlexxHighlighter(
@@ -43,25 +49,56 @@ class EditorDocument {
   }
 
   Future<void> save() async {
-    final content = controller.text;
+    if (_saving) {
+      throw StateError('A document save is already active.');
+    }
 
-    await File(path).writeAsString(content);
+    _saving = true;
 
-    _savedContent = content;
+    try {
+      final content = controller.text;
+
+      await _fileService.write(path, content, expectedContent: _savedContent);
+
+      _savedContent = content;
+    } finally {
+      _saving = false;
+    }
   }
 
   Future<void> saveAs(String destination) async {
-    final content = controller.text;
+    if (_saving) {
+      throw StateError('A document save is already active.');
+    }
 
-    final file = File(destination);
+    _saving = true;
 
-    await file.writeAsString(content);
+    try {
+      final content = controller.text;
+      final file = File(destination).absolute;
 
-    path = await file.resolveSymbolicLinks();
+      final sameDestination = file.path == path;
 
-    controller.enabled = path.endsWith('.flexx');
+      final expectedContent = sameDestination
+          ? _savedContent
+          : await file.exists()
+          ? await file.readAsString()
+          : null;
 
-    _savedContent = content;
+      await _fileService.write(
+        file.path,
+        content,
+        expectedContent: expectedContent,
+      );
+
+      path = await file.resolveSymbolicLinks();
+
+      controller.enabled = path.endsWith('.flexx');
+
+      _savedContent = content;
+    } finally {
+      _saving = false;
+    }
   }
 
   void dispose() {

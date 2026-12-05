@@ -429,3 +429,47 @@ Compatibility:
 Bytecode format remains version 4.
 Supported historical artifacts remain readable.
 Debugger protocol remains unchanged.
+
+## Build 10A.5-6 — CLI, REPL and Debugger
+
+Status: Validation pending.
+
+CLI audit:
+- Command argument validation.
+- Error exit codes.
+- Source compilation.
+- Artifact execution and inspection.
+- Optimizer report serialization.
+- Output path handling.
+- Source overwrite protection.
+
+REPL audit:
+- Persistent runtime bindings.
+- Function and closure persistence.
+- Constant protection.
+- Collection mutation.
+- Syntax and runtime error recovery.
+- Session reset and isolation.
+
+Debugger audit:
+- Normal execution equivalence.
+- Runtime failure reporting.
+- VM recovery.
+- Concurrent execution protection.
+- Stop at entry.
+- Infinite loop interruption.
+- Optimized bytecode execution.
+
+New regression coverage:
+- 17 CLI integration tests.
+- 15 REPL reliability tests.
+- 8 debugger lifecycle tests.
+
+Pending protocol investigations:
+- Malformed JSON commands.
+- Debugger input delivery.
+- Process termination races.
+- Bounded output handling.
+- Interactive debugger session recovery.
+
+These investigations must be resolved before production release.

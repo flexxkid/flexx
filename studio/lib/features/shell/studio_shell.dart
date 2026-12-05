@@ -248,6 +248,8 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _autocomplete() async {
+    if (_debugSource != null || _executing) return;
+
     final document = _active;
 
     if (document == null || !document.name.endsWith('.flexx')) {
@@ -271,6 +273,8 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
     if (selected == null ||
         !mounted ||
+        _debugSource != null ||
+        _executing ||
         !_documents.contains(document) ||
         controller.text != source) {
       return;
@@ -285,6 +289,10 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _search({bool replaceMode = false}) async {
+    if (replaceMode && (_debugSource != null || _executing)) {
+      return;
+    }
+
     final document = _active;
 
     if (document == null) return;
@@ -395,20 +403,19 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
   @override
   Future<void> onWindowClose() async {
-    if (_debugWorkspace.active) {
-      await _debugWorkspace.stop();
-    }
-
-    if (!mounted) return;
-
     if (_closingApplication || !mounted) return;
+
+    if (_documents.any((document) => document.isSaving)) {
+      _message('Wait for the current save operation to finish.');
+      return;
+    }
 
     _closingApplication = true;
 
     try {
       final dirty = _documents.where((document) => document.isDirty).toList();
 
-      if (dirty.isNotEmpty || _executing) {
+      if (dirty.isNotEmpty || _executing || _debugWorkspace.active) {
         final decision = await showDialog<_CloseDecision>(
           context: context,
           builder: (context) => AlertDialog(
@@ -450,6 +457,10 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
       _sessionTimer?.cancel();
 
       await _persistSession();
+
+      if (_debugWorkspace.active) {
+        await _debugWorkspace.stop();
+      }
 
       await _compilerSession.stop();
 
@@ -681,6 +692,10 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<bool> _saveDocument(EditorDocument document) async {
+    if (document.isSaving || _debugSource != null) {
+      return false;
+    }
+
     try {
       await document.save();
 
@@ -708,7 +723,12 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   Future<void> _saveAs() async {
     final document = _active;
 
-    if (document == null || _executing) return;
+    if (document == null ||
+        document.isSaving ||
+        _executing ||
+        _debugSource != null) {
+      return;
+    }
 
     try {
       final destination = await NativeDialogService.saveLocation(
@@ -770,6 +790,10 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _closeDocument(EditorDocument document) async {
+    if (document.isSaving || _executing || _debugSource != null) {
+      return;
+    }
+
     if (document.isDirty) {
       final decision = await showDialog<_CloseDecision>(
         context: context,
@@ -800,8 +824,10 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
         return;
       }
 
-      if (decision == _CloseDecision.save && !await _saveDocument(document)) {
-        return;
+      if (decision == _CloseDecision.save) {
+        if (!await _saveDocument(document) || document.isDirty) {
+          return;
+        }
       }
     }
 
@@ -862,7 +888,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   Future<bool> _saveForExecution() async {
     for (final document in List.of(_documents)) {
       if (document.isDirty) {
-        if (!await _saveDocument(document)) {
+        if (!await _saveDocument(document) || document.isDirty) {
           return false;
         }
       }
@@ -986,7 +1012,14 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
         arguments: arguments,
         workingDirectory: directory,
         onOutput: (text) {
-          inspection.write(text);
+          if (command == 'inspect' && inspection.length < 500000) {
+            final remaining = 500000 - inspection.length;
+
+            inspection.write(
+              text.length <= remaining ? text : text.substring(0, remaining),
+            );
+          }
+
           _appendOutput(text);
         },
         onError: _appendOutput,
@@ -1594,12 +1627,6 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
               icon: const Icon(Icons.terminal),
             ),
             const Spacer(),
-            IconButton(
-              tooltip: 'Switch theme',
-              onPressed: widget.onToggleTheme,
-              icon: const Icon(Icons.contrast),
-            ),
-            const SizedBox(height: 6),
           ],
         ),
       ),
@@ -1860,21 +1887,18 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            if (constraints.maxWidth >= 1100) {
-              return Row(
-                children: [
-                  Expanded(flex: 5, child: workspace),
-                  const VerticalDivider(width: 1),
-                  Expanded(flex: 6, child: debugger),
-                ],
-              );
-            }
+            final wide = constraints.maxWidth >= 1100;
 
-            return Column(
+            return Flex(
+              direction: wide ? Axis.horizontal : Axis.vertical,
               children: [
-                Expanded(flex: 2, child: workspace),
-                const Divider(height: 1),
-                Expanded(flex: 3, child: debugger),
+                Expanded(flex: wide ? 5 : 2, child: workspace),
+                SizedBox(
+                  width: wide ? 1 : null,
+                  height: wide ? null : 1,
+                  child: ColoredBox(color: Theme.of(context).dividerColor),
+                ),
+                Expanded(flex: wide ? 6 : 3, child: debugger),
               ],
             );
           },
