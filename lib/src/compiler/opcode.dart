@@ -59,4 +59,7 @@ enum OpCode {
   buildMap,
   getIndex,
   setIndex,
+
+  // Protected module namespaces
+  buildModuleNamespace,
 }

@@ -96,3 +96,211 @@ Finding:
 The nested function source mapping test incorrectly expected
 line 4 instead of line 3. The test expectation was corrected.
 No compiler implementation change was required.
+
+## Build 10A.2 — Semantic Analysis Findings
+
+### FLX-023 — Duplicate mutable variable declarations
+
+Component: Semantic analyzer
+Severity: High
+Status: Open
+
+Description:
+The strict compiler accepts repeated mutable variable
+declarations within the same lexical scope.
+
+Reproduction:
+Flexx {
+    let value = 10;
+    let value = 20;
+}
+
+Expected:
+Reject compilation with diagnostic FLX4003.
+
+Actual:
+Compilation succeeds and returns bytecode.
+
+Affected regression tests:
+- rejects duplicate variable declarations
+- reports duplicate declaration diagnostic
+
+Resolution requirements:
+- Reject duplicate declarations within the current lexical scope.
+- Preserve ordinary mutable variable reassignment.
+- Preserve legitimate nested scope shadowing.
+- Preserve function parameter isolation.
+- Preserve persistent REPL functionality.
+- Preserve module initialization and namespace isolation.
+- Pass all existing regression tests.
+
+### FLX-024 — Flow-sensitive function arity validation
+
+Component: Semantic analyzer
+Severity: Medium
+Status: Investigate
+
+Observation:
+Function arity metadata is invalidated when assignment
+expressions are encountered during semantic analysis.
+
+Assignments inside conditional branches and nested functions
+may affect static metadata independently of runtime execution.
+
+Investigation requirements:
+- Validate conditionally reassigned function bindings.
+- Validate function assignments inside closures.
+- Validate runtime argument enforcement.
+- Avoid rejecting valid dynamically typed programs.
+- Preserve static argument diagnostics where provably correct.
+
+### FLX-023 — Resolution verified
+
+Status: Resolved
+
+The semantic analyzer now rejects duplicate declarations
+within the current lexical scope regardless of mutability.
+
+Verification:
+- All 30 semantic analysis audit tests passed.
+- All 12 declaration integrity audit tests passed.
+- Nested scope shadowing remains supported.
+- Mutable assignment remains supported.
+- Function declaration conflicts are rejected.
+- Built-in PI protection is preserved.
+- Static analysis reports no issues.
+
+### Module isolation test correction
+
+Private module access correctly produced StateError
+with the message "Dictionary key not found: secret".
+
+The original test incorrectly expected Exception.
+The test was corrected to verify StateError and its message.
+
+No runtime implementation change was required.
+
+### Additional semantic investigation
+
+- Deferred function calls after rebinding.
+- Module namespace mutation protection.
+- Exported mutable binding synchronization.
+- Nested import and export validation.
+
+Status: Investigative tests introduced.
+
+### FLX-023 — Resolution verified
+
+Status: Resolved
+
+The semantic analyzer now rejects duplicate declarations
+within the current lexical scope regardless of mutability.
+
+Verification:
+- All 30 semantic analysis audit tests passed.
+- All 12 declaration integrity audit tests passed.
+- Nested scope shadowing remains supported.
+- Mutable assignment remains supported.
+- Function declaration conflicts are rejected.
+- Built-in PI protection is preserved.
+- Static analysis reports no issues.
+
+### Module isolation test correction
+
+Private module access correctly produced StateError
+with the message "Dictionary key not found: secret".
+
+The original test incorrectly expected Exception.
+The test was corrected to verify StateError and its message.
+
+No runtime implementation change was required.
+
+### Additional semantic investigation
+
+- Deferred function calls after rebinding.
+- Module namespace mutation protection.
+- Exported mutable binding synchronization.
+- Nested import and export validation.
+
+Status: Investigative tests introduced.
+
+## Build 10A.2 — Advanced Semantic Findings
+
+### FLX-024 — Incorrect deferred function arity validation
+
+Severity: High
+Status: Corrective patch supplied
+
+Mutable function references may be rebound before a
+deferred function body executes. Static argument validation
+must not assume that the original binding remains unchanged.
+
+Resolution:
+Defer mutable function arity checks inside function bodies
+to runtime validation.
+
+### FLX-025 — Unprotected module namespaces
+
+Severity: High
+Status: Open
+
+Exported constants can be overwritten externally.
+Arbitrary entries can also be inserted into imported
+module namespaces.
+
+Required resolution:
+Introduce protected module namespaces with explicit
+export visibility and mutation restrictions.
+
+### FLX-026 — Stale exported mutable bindings
+
+Severity: High
+Status: Open
+
+Exported mutable variables retain initialization-time
+values after the underlying module variables change.
+
+Required resolution:
+Expose live exported bindings rather than copied values.
+
+### FLX-027 — Invalid nested module declaration diagnostics
+
+Severity: Medium
+Status: Corrective patch supplied
+
+Nested import and export declarations produce internal
+UnsupportedError exceptions instead of Flexx diagnostics.
+
+Required resolution:
+Reject unsupported declaration locations through
+structured diagnostics and consistent grammar validation.
+
+## Build 10A.2 — Verified Resolution
+
+Status: PASSED for targeted scenarios and complete regression.
+
+Resolved findings:
+- FLX-023: Duplicate mutable declarations.
+- FLX-024: Deferred function call validation scenario.
+- FLX-025: Unprotected module namespaces.
+- FLX-026: Stale exported mutable bindings.
+- FLX-027: Nested module declarations in strict compilation.
+
+Verified regression baseline:
+- Compiler and runtime: 495 tests passed.
+- Studio: 88 tests passed.
+- Combined: 583 tests passed.
+- Compiler static analysis: No issues found.
+- Git diff validation: Passed.
+
+Architectural changes:
+- Protected live module namespace runtime representation.
+- Module namespace AST expression.
+- Module namespace construction opcode.
+- Bytecode format version 4.
+
+Remaining investigations:
+- Complete flow-sensitive function argument analysis.
+- Imported diagnostic file attribution.
+- Nested declaration validation in non-strict paths.
+- Comprehensive historical bytecode compatibility.

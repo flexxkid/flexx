@@ -4,7 +4,7 @@
 
 - Compiler version: 0.8.0-dev
 - Studio version: 0.4.0-dev
-- Bytecode format: 3
+- Bytecode format: 4
 - Debugger protocol: 1
 - Development stage: Feature stabilization
 - Primary supported desktop platform: Linux
@@ -76,3 +76,29 @@ Major feature development is frozen pending the production audit.
 
 Every milestone must include static analysis, automated regression
 testing and appropriate manual acceptance testing before release.
+
+## Module namespace semantics
+
+Introduced during Build 10A.2.
+
+- Module namespaces expose explicitly exported declarations.
+- Namespace bindings are read-only to importing programs.
+- Exported variables are resolved from their current environment.
+- Internal module state can be modified through exported functions.
+- Multiple aliases share the same initialized module instance.
+- Private declarations are not accessible through the namespace.
+- Ordinary dictionaries remain mutable.
+- Namespace protection is shallow rather than deeply immutable.
+
+## Bytecode compatibility
+
+Current bytecode format: 4.
+
+The decoder continues supporting versions 1, 2 and 3.
+
+Version 4 introduces the buildModuleNamespace instruction
+for protected live module exports.
+
+Older compiled module artifacts retain their original
+snapshot-based export behaviour. Recompile the original
+source to obtain live namespace semantics.

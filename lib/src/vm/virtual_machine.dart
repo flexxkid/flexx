@@ -1,3 +1,4 @@
+import '../runtime/module_namespace.dart';
 import '../runtime/collections.dart';
 import '../debugger/debug_models.dart';
 import '../debugger/debug_controller.dart';
@@ -224,6 +225,39 @@ class VirtualMachine {
         }
 
         _push(elements.toList());
+        break;
+
+      case OpCode.buildModuleNamespace:
+        final count = instruction.operand;
+
+        if (count is! int || count < 0 || count > _stack.length - _stackBase) {
+          throw StateError('Invalid module export count.');
+        }
+
+        final names = <String>[];
+        final uniqueNames = <String>{};
+
+        for (var i = 0; i < count; i++) {
+          final name = _pop();
+
+          if (name is! String ||
+              name.isEmpty ||
+              name.startsWith('@') ||
+              !uniqueNames.add(name)) {
+            throw StateError('Invalid module export name.');
+          }
+
+          names.add(name);
+        }
+
+        for (final name in names) {
+          if (!_currentEnvironment.containsLocal(name)) {
+            throw StateError('Undefined module export: $name.');
+          }
+        }
+
+        _push(ModuleNamespace(_currentEnvironment, names.reversed));
+
         break;
 
       case OpCode.buildMap:

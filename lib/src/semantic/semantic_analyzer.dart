@@ -16,8 +16,11 @@ class _Symbol {
 class SemanticAnalyzer {
   final List<Map<String, _Symbol>> _scopes = [];
 
+  int _functionDepth = 0;
+
   void analyze(Program program) {
     _scopes.clear();
+    _functionDepth = 0;
 
     final environment = Environment();
 
@@ -84,8 +87,7 @@ class SemanticAnalyzer {
   void _declare(Token token, {bool immutable = false, int? arity}) {
     final scope = _scopes.last;
 
-    if (scope[token.lexeme]?.immutable == true ||
-        (immutable && scope.containsKey(token.lexeme)) ||
+    if (scope.containsKey(token.lexeme) ||
         (_scopes.length == 2 && token.lexeme == 'PI')) {
       _error(token, 'FLX4003', 'Cannot redeclare "${token.lexeme}".');
     }
@@ -104,6 +106,23 @@ class SemanticAnalyzer {
   }
 
   void _statement(Statement statement) {
+    if (statement is ImportStatement || statement is ExportStatement) {
+      final location = statementLocations[statement];
+
+      final declaration = statement is ImportStatement ? 'import' : 'export';
+
+      throw FlexxDiagnostic(
+        code: 'FLX5002',
+        stage: DiagnosticStage.compiler,
+        description:
+            'The "$declaration" declaration must appear '
+            'at the top level of a program or module.',
+        line: location?.line ?? 1,
+        column: location?.column ?? 1,
+        length: declaration.length,
+      );
+    }
+
     if (statement is VariableDeclaration) {
       _expression(statement.initializer);
       _declare(statement.name);
@@ -119,15 +138,21 @@ class SemanticAnalyzer {
     if (statement is FunctionDeclaration) {
       _declare(statement.name, arity: statement.parameters.length);
 
-      _scope(() {
-        for (final parameter in statement.parameters) {
-          _declare(parameter);
-        }
+      _functionDepth++;
 
-        for (final child in statement.body) {
-          _statement(child);
-        }
-      });
+      try {
+        _scope(() {
+          for (final parameter in statement.parameters) {
+            _declare(parameter);
+          }
+
+          for (final child in statement.body) {
+            _statement(child);
+          }
+        });
+      } finally {
+        _functionDepth--;
+      }
 
       return;
     }
@@ -204,6 +229,14 @@ class SemanticAnalyzer {
   }
 
   void _expression(Expression expression) {
+    if (expression is ModuleNamespaceExpression) {
+      for (final name in expression.exports) {
+        _require(name);
+      }
+
+      return;
+    }
+
     if (expression is LiteralExpression) {
       return;
     }
@@ -266,7 +299,14 @@ class SemanticAnalyzer {
       if (expression.callee is VariableExpression) {
         final name = (expression.callee as VariableExpression).name;
 
-        final arity = _lookup(name.lexeme)?.arity;
+        final symbol = _lookup(name.lexeme);
+
+        // Mutable function bindings can change before
+        // a deferred function body is executed.
+        final canValidateStatically =
+            _functionDepth == 0 || symbol?.immutable == true;
+
+        final arity = canValidateStatically ? symbol?.arity : null;
 
         if (arity != null && arity != expression.arguments.length) {
           _error(

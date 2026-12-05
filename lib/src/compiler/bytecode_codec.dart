@@ -9,7 +9,7 @@ import 'opcode.dart';
 
 class BytecodeCodec {
   static const String magic = 'FLEXX_BYTECODE';
-  static const int formatVersion = 3;
+  static const int formatVersion = 4;
 
   const BytecodeCodec();
 
@@ -47,6 +47,7 @@ class BytecodeCodec {
 
     if (document['version'] != 1 &&
         document['version'] != 2 &&
+        document['version'] != 3 &&
         document['version'] != formatVersion) {
       throw FormatException(
         'Unsupported bytecode version: ${document['version']}',
@@ -232,6 +233,7 @@ class BytecodeCodec {
 
         case OpCode.buildList:
         case OpCode.buildMap:
+        case OpCode.buildModuleNamespace:
           if (operand is! int || operand < 0) {
             throw FormatException(
               'Invalid collection size at instruction $index.',

@@ -1,3 +1,5 @@
+import 'module_namespace.dart';
+
 class FlexxCollections {
   static int integer(Object? value) {
     if (value is! num || !value.isFinite || value != value.truncate()) {
@@ -58,6 +60,13 @@ class FlexxCollections {
   }
 
   static Object? set(Object? target, Object? position, Object? value) {
+    if (target is ModuleNamespace) {
+      throw StateError(
+        'Module namespaces are read-only. '
+        'Cannot assign export: $position.',
+      );
+    }
+
     if (target is List) {
       target[index(position, target.length)] = value;
       return value;

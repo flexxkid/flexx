@@ -61,6 +61,10 @@ class Environment {
     return Map.unmodifiable({...?enclosing?.visibleBindings(), ..._values});
   }
 
+  bool containsLocal(String name) {
+    return _values.containsKey(name);
+  }
+
   bool contains(String name) {
     return _values.containsKey(name) || (enclosing?.contains(name) ?? false);
   }

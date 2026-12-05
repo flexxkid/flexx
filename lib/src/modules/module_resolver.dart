@@ -179,10 +179,7 @@ class ModuleResolver {
       body.add(
         ReturnStatement(
           pathToken,
-          MapExpression(
-            [for (final name in names) LiteralExpression(name.lexeme)],
-            [for (final name in names) VariableExpression(name)],
-          ),
+          ModuleNamespaceExpression(List.unmodifiable(names)),
         ),
       );
 

@@ -297,6 +297,16 @@ class Compiler {
   }
 
   void _compileExpression(Expression expression) {
+    if (expression is ModuleNamespaceExpression) {
+      for (final name in expression.exports) {
+        _emitConstant(name.lexeme);
+      }
+
+      _emit(OpCode.buildModuleNamespace, expression.exports.length);
+
+      return;
+    }
+
     if (expression is ConditionalExpression) {
       _compileExpression(expression.condition);
 
