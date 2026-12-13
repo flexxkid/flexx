@@ -7,6 +7,10 @@ class FlexxDiagnostic extends FormatException {
   final int line;
   final int column;
   final int length;
+  final String? file;
+  final int? insertionLine;
+  final int? insertionColumn;
+  final String? insertionText;
 
   FlexxDiagnostic({
     required this.code,
@@ -15,6 +19,10 @@ class FlexxDiagnostic extends FormatException {
     required this.line,
     required this.column,
     this.length = 1,
+    this.file,
+    this.insertionLine,
+    this.insertionColumn,
+    this.insertionText,
   }) : super('$description Line $line, column $column.');
 
   Map<String, Object> toJson() => {
@@ -25,5 +33,14 @@ class FlexxDiagnostic extends FormatException {
     'line': line,
     'column': column,
     'length': length,
+    'file': ?file,
+    if (insertionLine != null &&
+        insertionColumn != null &&
+        insertionText != null)
+      'fix': {
+        'line': insertionLine!,
+        'column': insertionColumn!,
+        'text': insertionText!,
+      },
   };
 }

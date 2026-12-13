@@ -52,6 +52,7 @@ class SemanticAnalyzer {
       description: message,
       line: token.line,
       column: token.column,
+      file: token.file,
       length: token.lexeme.isEmpty ? 1 : token.lexeme.length,
     );
   }
@@ -117,6 +118,7 @@ class SemanticAnalyzer {
         description:
             'The "$declaration" declaration must appear '
             'at the top level of a program or module.',
+        file: location?.file,
         line: location?.line ?? 1,
         column: location?.column ?? 1,
         length: declaration.length,

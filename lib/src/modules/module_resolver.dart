@@ -45,6 +45,7 @@ class ModuleResolver {
       description: message,
       line: token.line,
       column: token.column,
+      file: token.file,
       length: token.lexeme.length,
     );
   }
@@ -55,6 +56,7 @@ class ModuleResolver {
       lexeme: name,
       line: origin.line,
       column: origin.column,
+      file: origin.file,
     );
   }
 
@@ -131,7 +133,7 @@ class ModuleResolver {
       final source = file.readAsStringSync();
 
       final program = Parser(
-        Lexer(source).scanTokens(),
+        Lexer(source, filename: canonical).scanTokens(),
         filename: canonical,
       ).parse();
 

@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../engine/flexx_engine.dart';
+import '../compiler/bytecode.dart';
+import '../compiler/function_prototype.dart';
 import '../vm/virtual_machine.dart';
 import 'debug_controller.dart';
 import 'debug_models.dart';
@@ -60,6 +62,12 @@ class DebugConsole {
                     throw const FormatException('Input text must be a string.');
                   }
 
+                  if (inputs.length >= 256 || value.length > 65536) {
+                    throw const FormatException(
+                      'Debugger input limit exceeded.',
+                    );
+                  }
+
                   inputs.add(value);
 
                   emit({
@@ -97,25 +105,33 @@ class DebugConsole {
         onPrint: (value) {
           emit({'event': 'output', 'text': value.toString()});
         },
-        onInput: (prompt) {
-          emit({'event': 'inputPrompt', 'text': prompt});
-
-          if (inputs.isEmpty) {
-            throw StateError(
-              'Debug input queue is empty. '
-              'Send input before continuing.',
-            );
-          }
-
-          return inputs.removeFirst();
-        },
       );
 
-      emit({'event': 'ready', 'protocolVersion': 1, 'file': path});
+      emit({
+        'event': 'ready',
+        'protocolVersion': 1,
+        'file': path,
+        'sources': {path, ..._sourceFiles(bytecode)}.toList(),
+      });
 
       await vm.debugRun(
         bytecode,
         controller: controller,
+        onInput: (prompt) async {
+          emit({
+            'event': 'inputPrompt',
+            'text': prompt,
+            'waiting': inputs.isEmpty,
+          });
+
+          while (inputs.isEmpty && !controller.stopRequested) {
+            waiting = Completer<void>();
+            await waiting!.future;
+            waiting = null;
+          }
+
+          return controller.stopRequested ? null : inputs.removeFirst();
+        },
         onPause: (snapshot) async {
           emit({'event': 'paused', ...snapshot.toJson()});
 
@@ -146,6 +162,15 @@ class DebugConsole {
     } finally {
       await commands?.cancel();
       await stdout.flush();
+    }
+  }
+
+  Iterable<String> _sourceFiles(Bytecode bytecode) sync* {
+    yield* bytecode.sourceLocations.values
+        .map((location) => location.file)
+        .toSet();
+    for (final function in bytecode.constants.whereType<FunctionPrototype>()) {
+      yield* _sourceFiles(function.bytecode);
     }
   }
 }

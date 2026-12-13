@@ -302,6 +302,7 @@ class Parser {
       lexeme: name,
       line: origin.line,
       column: origin.column,
+      file: origin.file,
     );
   }
 
@@ -456,6 +457,7 @@ class Parser {
               lexeme: operator.lexeme,
               line: operator.line,
               column: operator.column,
+              file: operator.file,
             ),
             value,
           ),
@@ -742,7 +744,19 @@ class Parser {
       return _advance();
     }
 
-    throw _error(_peek(), message);
+    final previous = _current == 0 ? null : _previous();
+    // Insert immediately after the completed expression, before whitespace
+    // and comments. Multiline tokens have no single-line end coordinate.
+    final fix =
+        type == TokenType.semicolon &&
+        previous != null &&
+        !previous.lexeme.contains('\n');
+    throw _error(
+      _peek(),
+      message,
+      insertionLine: fix ? previous.line : null,
+      insertionColumn: fix ? previous.column + previous.lexeme.length : null,
+    );
   }
 
   bool _check(TokenType type) {
@@ -773,7 +787,12 @@ class Parser {
     return tokens[_current - 1];
   }
 
-  FlexxDiagnostic _error(Token token, String message) {
+  FlexxDiagnostic _error(
+    Token token,
+    String message, {
+    int? insertionLine,
+    int? insertionColumn,
+  }) {
     return FlexxDiagnostic(
       code: 'FLX2001',
       stage: DiagnosticStage.parser,
@@ -781,6 +800,10 @@ class Parser {
       line: token.line,
       column: token.column,
       length: token.lexeme.isEmpty ? 1 : token.lexeme.length,
+      file: filename,
+      insertionLine: insertionLine,
+      insertionColumn: insertionColumn,
+      insertionText: insertionLine == null ? null : ';',
     );
   }
 }

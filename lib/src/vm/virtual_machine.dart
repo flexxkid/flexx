@@ -30,6 +30,7 @@ class _CallFrame {
 class VirtualMachine {
   final Environment environment;
   final void Function(Object?) onPrint;
+  late final Object? _inputBuiltin;
 
   final List<Object?> _stack = [];
   final List<_CallFrame> _frames = [];
@@ -57,6 +58,7 @@ class VirtualMachine {
     _scopeRoot = this.environment;
 
     Builtins.install(this.environment, onInput: onInput);
+    _inputBuiltin = this.environment.get('input');
   }
 
   List<Object?> get stack => List.unmodifiable(_stack);
@@ -151,6 +153,7 @@ class VirtualMachine {
     required Future<void> Function(DebugSnapshot) onPause,
     void Function(DebugSnapshot, Object)? onFailure,
     bool pauseOnEntry = true,
+    Future<String?> Function(String)? onInput,
   }) async {
     if (_busy) {
       throw StateError('VM is already executing.');
@@ -184,7 +187,8 @@ class VirtualMachine {
           }
         }
 
-        _executeInstruction();
+        final input = _executeInstruction(onInput);
+        if (input != null) await input;
 
         if (++count % 256 == 0) {
           await Future<void>.delayed(Duration.zero);
@@ -203,7 +207,9 @@ class VirtualMachine {
     }
   }
 
-  void _executeInstruction() {
+  Future<void>? _executeInstruction([
+    Future<String?> Function(String)? onInput,
+  ]) {
     if (_instructionPointer >= _bytecode.instructions.length) {
       throw StateError('Execution reached the end without HALT.');
     }
@@ -336,8 +342,7 @@ class VirtualMachine {
           throw StateError('Invalid argument count.');
         }
 
-        _call(count);
-        break;
+        return _call(count, onInput);
 
       case OpCode.returnValue:
         _returnFromFunction();
@@ -536,9 +541,13 @@ class VirtualMachine {
           'VM instruction not implemented: ${instruction.opcode}',
         );
     }
+    return null;
   }
 
-  void _call(int argumentCount) {
+  Future<void>? _call(
+    int argumentCount,
+    Future<String?> Function(String)? onInput,
+  ) {
     if (_stack.length - _stackBase < argumentCount + 1) {
       throw StateError('Insufficient values for function call.');
     }
@@ -552,8 +561,13 @@ class VirtualMachine {
     final callee = _pop();
 
     if (callee is NativeFunction) {
+      if (onInput != null &&
+          identical(callee, _inputBuiltin) &&
+          argumentCount == 1) {
+        return onInput(arguments.single.toString()).then(_push);
+      }
       _push(callee.invoke(arguments));
-      return;
+      return null;
     }
 
     if (callee is! CompiledFunction) {
@@ -564,8 +578,8 @@ class VirtualMachine {
 
     if (argumentCount != prototype.parameters.length) {
       throw StateError(
-        '\${prototype.name} expects '
-        '\${prototype.parameters.length} arguments, '
+        '${prototype.name} expects '
+        '${prototype.parameters.length} arguments, '
         'but received $argumentCount.',
       );
     }
@@ -597,6 +611,7 @@ class VirtualMachine {
     _instructionPointer = 0;
     _currentEnvironment = localEnvironment;
     _scopeRoot = localEnvironment;
+    return null;
   }
 
   void _returnFromFunction() {

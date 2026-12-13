@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../compiler/bytecode_codec.dart';
+import 'bytecode_optimizer.dart';
 import '../engine/flexx_engine.dart';
 
 class OptimizerCli {
@@ -20,12 +21,16 @@ class OptimizerCli {
     final filename = args.first;
 
     String? destination;
+    String? expectedInput;
 
     var reportOnly = false;
     var jsonOutput = false;
 
-    if (args.length == 3 && args[1] == '-o') {
+    if ((args.length == 3 ||
+            (args.length == 5 && args[3] == '--expect-input')) &&
+        args[1] == '-o') {
       destination = args[2];
+      if (args.length == 5) expectedInput = args[4];
     } else if (args.length == 2 && args[1] == '--report') {
       reportOnly = true;
     } else if (args.length == 2 && args[1] == '--json') {
@@ -54,12 +59,23 @@ class OptimizerCli {
 
       final artifact = filename.toLowerCase().endsWith('.fxb');
 
-      final result = artifact
-          ? engine.optimizeArtifact(source)
-          : engine.optimize(source, filename: canonical, strict: true);
+      final bytecode = artifact
+          ? engine.load(source)
+          : engine.compile(source, filename: canonical, strict: true);
+      const codec = BytecodeCodec();
+      final inputVersion = jsonOutput || expectedInput != null
+          ? _inputVersion(source, artifact ? '' : codec.encode(bytecode))
+          : null;
+
+      if (expectedInput != null && inputVersion != expectedInput) {
+        throw StateError('The input changed. Analyze again before saving.');
+      }
+      final result = const BytecodeOptimizer().optimize(bytecode);
 
       if (jsonOutput) {
-        stdout.writeln(jsonEncode(result.report.toJson()));
+        stdout.writeln(
+          jsonEncode({...result.report.toJson(), 'inputVersion': inputVersion}),
+        );
       } else {
         stdout.writeln(result.report);
       }
@@ -81,13 +97,19 @@ class OptimizerCli {
         );
       }
 
+      final type = await FileSystemEntity.type(output.path, followLinks: false);
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.notFound) {
+        throw const FormatException('Optimizer output must be a regular file.');
+      }
+
       if (output.absolute.path == file.absolute.path ||
           (await output.exists() &&
               await FileSystemEntity.identical(file.path, output.path))) {
         throw StateError('Optimizer cannot overwrite its input file.');
       }
 
-      final encoded = const BytecodeCodec().encode(result.bytecode);
+      final encoded = codec.encode(result.bytecode);
 
       await output.parent.create(recursive: true);
 
@@ -115,5 +137,18 @@ class OptimizerCli {
 
       return 1;
     }
+  }
+
+  // FNV-1a identifies the analyzed input across compiler processes. Including
+  // the compiled image catches changed imported code and source mappings.
+  static String _inputVersion(String source, String compiled) {
+    var hash = 0xcbf29ce484222325;
+    for (final text in [source, compiled]) {
+      for (var index = 0; index < text.length; index++) {
+        hash = (hash ^ text.codeUnitAt(index)) * 0x100000001b3;
+      }
+      hash = (hash ^ text.length) * 0x100000001b3;
+    }
+    return hash.toUnsigned(64).toRadixString(16);
   }
 }

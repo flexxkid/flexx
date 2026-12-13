@@ -225,13 +225,26 @@ Future<void> main(List<String> args) async {
         jsonEncode({
           'success': false,
           'diagnostics': [
-            {...error.toJson(), 'file': filename},
+            {'file': filename, ...error.toJson()},
           ],
         }),
       );
     } else {
+      final diagnosticFile = error.file ?? filename;
+      var diagnosticSource = source;
+      if (File(diagnosticFile).absolute.path != file.absolute.path) {
+        try {
+          diagnosticSource = await File(diagnosticFile).readAsString();
+        } on FileSystemException {
+          diagnosticSource = '';
+        }
+      }
       stderr.writeln(
-        DiagnosticRenderer.render(error, source: source, filename: filename),
+        DiagnosticRenderer.render(
+          error,
+          source: diagnosticSource,
+          filename: diagnosticFile,
+        ),
       );
     }
 

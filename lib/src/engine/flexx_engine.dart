@@ -21,12 +21,10 @@ class FlexxEngine {
     String filename = 'main.flexx',
     bool strict = false,
   }) {
-    final tokens = Lexer(source).scanTokens();
+    final path = File(filename).absolute.path;
+    final tokens = Lexer(source, filename: path).scanTokens();
 
-    final parsed = Parser(
-      tokens,
-      filename: File(filename).absolute.path,
-    ).parse();
+    final parsed = Parser(tokens, filename: path).parse();
 
     final program = ModuleResolver().resolve(parsed, filename: filename);
 
@@ -149,9 +147,14 @@ class FlexxEngine {
           .replaceAllMapped(RegExp(r'[A-Z]'), (match) => '_${match.group(0)}')
           .toUpperCase();
 
+      final location = bytecode.locationAt(index);
+      final source = location == null
+          ? ''
+          : '  [${location.file}:${location.line}:${location.column}]';
+
       buffer.writeln(
         '$address  ${opcode.padRight(20)} '
-        '${instruction.operand ?? ''}',
+        '${instruction.operand ?? ''}$source',
       );
     }
 

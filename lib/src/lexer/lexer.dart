@@ -16,7 +16,9 @@ class Lexer {
 
   final List<Token> _tokens = [];
 
-  Lexer(this.source);
+  final String? filename;
+
+  Lexer(this.source, {this.filename});
 
   final keywords = {
     'Flexx': TokenType.flexx,
@@ -56,7 +58,13 @@ class Lexer {
     }
 
     _tokens.add(
-      Token(type: TokenType.eof, lexeme: '', line: _line, column: _column),
+      Token(
+        type: TokenType.eof,
+        lexeme: '',
+        line: _line,
+        column: _column,
+        file: filename,
+      ),
     );
 
     return List<Token>.unmodifiable(_tokens);
@@ -357,6 +365,7 @@ class Lexer {
         type: type,
         lexeme: source.substring(_start, _current),
         literal: literal,
+        file: filename,
         line: _startLine,
         column: _startColumn,
       ),
@@ -371,6 +380,7 @@ class Lexer {
           'Lexer error at line $_startLine, column $_startColumn: $message',
       line: _startLine,
       column: _startColumn,
+      file: filename,
     );
   }
 }
