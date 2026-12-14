@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flexx_studio/core/services/compiler_service.dart';
 import 'package:flexx_studio/features/compiler/output_panel.dart';
@@ -188,6 +189,35 @@ void main() {
       );
 
       await until(() => enabled(run));
+      await tester.enterText(editor, 'Flexx { print "protected at close"; }');
+      AppExitResponse? exitResponse;
+      tester.binding.handleRequestAppExit().then((response) {
+        exitResponse = response;
+      });
+      await until(() => text('Close Flexx Studio?'));
+      await tester.tap(find.text('Cancel'));
+      await until(() => exitResponse != null);
+      expect(exitResponse, AppExitResponse.cancel);
+      expect(
+        await tester.runAsync(source.readAsString),
+        contains('latest run'),
+      );
+
+      await tester.pumpAndSettle();
+      exitResponse = null;
+      tester.binding.handleRequestAppExit().then((response) {
+        exitResponse = response;
+      });
+      await until(() => text('Close Flexx Studio?'));
+      await tester.tap(find.text('Save all and close'));
+      await until(() => exitResponse != null);
+      expect(exitResponse, AppExitResponse.exit);
+      expect(
+        await tester.runAsync(source.readAsString),
+        contains('protected at close'),
+      );
+      await tester.pumpAndSettle();
+
       await tester.enterText(editor, 'Flexx { print "editor"; }');
       await tester.runAsync(
         () => source.writeAsString('Flexx { print "external"; }'),

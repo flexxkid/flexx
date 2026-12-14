@@ -488,7 +488,7 @@ launches the installed desktop entry and exercises the GTK selection dialogs.
 | Visual debugging | The protocol waits cooperatively for input, with Stop and EOF accepted during the wait. Studio locks source mutations, follows mapped lines, and stops when a monitored source changes on disk. |
 | Optimizer | The compiler identifies the input behind a report and checks it again before saving. Compiler subprocesses enforce time and output limits. |
 | Files and session | Writes to the same canonical destination are serialized and compare the expected content before replacement. Workspace, tabs, theme, fonts and breakpoints share a serialized preferences writer. |
-| Linux lifecycle | GTK handles guarded window close and owns the terminal PTY descriptors and child watches. Terminal and REPL keep their sessions across panel visibility changes. Workspace changes close the old sessions. |
+| Linux lifecycle | Studio handles cancellable window exits through Flutter’s application lifecycle. GTK owns the terminal PTY descriptors and child watches. Terminal and REPL keep their sessions across panel visibility changes. Workspace changes close the old sessions. |
 
 The consolidated compiler and Studio runs passed 694 and 127 tests
 respectively. Formatting, static analysis, the three README examples and
@@ -502,3 +502,7 @@ to 640 × 480. The installed window was exercised at 640 × 480, 800 × 600,
 and PTY descriptor counts were checked in the release application. The
 local acceptance report records which additional desktop cases were verified
 and which require a manual pass.
+
+The installed dirty-window check verified that Cancel kept the editor open
+and preserved the original file. Save All and Close wrote the modified file
+before exit. The Studio integration suite covers the same lifecycle callback.

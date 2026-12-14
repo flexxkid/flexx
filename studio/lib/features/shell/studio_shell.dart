@@ -4,6 +4,7 @@ import '../../core/models/debugger_workspace.dart';
 import '../debugger/debugger_panel.dart';
 
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 
 import '../../core/settings/studio_preferences.dart';
 import '../editor/completion_engine.dart';
@@ -63,7 +64,7 @@ class StudioShell extends StatefulWidget {
 }
 
 class _StudioShellState extends State<StudioShell> {
-  static const _windowChannel = MethodChannel('flexx/window');
+  late final AppLifecycleListener _lifecycle;
   final _terminalKey = GlobalKey<StudioTerminalState>();
   final _replKey = GlobalKey<StudioTerminalState>();
 
@@ -142,6 +143,7 @@ class _StudioShellState extends State<StudioShell> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: _onWindowClose);
 
     _debugWorkspace.addListener(_debugWorkspaceChanged);
 
@@ -151,10 +153,6 @@ class _StudioShellState extends State<StudioShell> {
 
     if (widget.detectCompiler) {
       _detectCompiler();
-
-      _windowChannel.setMethodCallHandler((call) async {
-        if (call.method == 'requestClose') await _onWindowClose();
-      });
 
       _restoreSession();
     } else {
@@ -459,14 +457,16 @@ class _StudioShellState extends State<StudioShell> {
     );
   }
 
-  Future<void> _onWindowClose() async {
-    if (_closingApplication || !mounted) return;
+  Future<AppExitResponse> _onWindowClose() async {
+    if (_closingApplication || !mounted) return AppExitResponse.cancel;
 
-    if (_restoringSession ||
-        _operation == _Operation.optimizing ||
-        _documents.any((document) => document.isSaving)) {
+    if (_operation == _Operation.optimizing) {
+      _message('Close the optimizer before exiting Studio.');
+      return AppExitResponse.cancel;
+    }
+    if (_restoringSession || _documents.any((document) => document.isSaving)) {
       _message('Wait for the current save operation to finish.');
-      return;
+      return AppExitResponse.cancel;
     }
 
     _closingApplication = true;
@@ -501,13 +501,13 @@ class _StudioShellState extends State<StudioShell> {
         );
 
         if (decision == null || decision == _CloseDecision.cancel) {
-          return;
+          return AppExitResponse.cancel;
         }
 
         if (decision == _CloseDecision.save) {
           for (final document in dirty) {
-            if (!await _saveDocument(document)) {
-              return;
+            if (!await _saveDocument(document) || document.isDirty) {
+              return AppExitResponse.cancel;
             }
           }
         }
@@ -530,7 +530,10 @@ class _StudioShellState extends State<StudioShell> {
         _fontSave,
       ]);
       await StudioPreferences.flush();
-      await _windowChannel.invokeMethod<void>('close');
+      return AppExitResponse.exit;
+    } catch (error) {
+      _error(error);
+      return AppExitResponse.cancel;
     } finally {
       _closingApplication = false;
     }
@@ -2505,9 +2508,7 @@ class _StudioShellState extends State<StudioShell> {
 
     _sessionTimer?.cancel();
 
-    if (widget.detectCompiler) {
-      _windowChannel.setMethodCallHandler(null);
-    }
+    _lifecycle.dispose();
 
     _outputTimer?.cancel();
     _compilerSession.dispose();

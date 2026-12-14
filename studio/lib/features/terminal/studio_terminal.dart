@@ -261,7 +261,7 @@ class StudioTerminalState extends State<StudioTerminal> {
             ],
           ),
         ),
-        Expanded(child: TerminalView(_terminal)),
+        Expanded(child: ClipRect(child: TerminalView(_terminal))),
       ],
     );
   }
