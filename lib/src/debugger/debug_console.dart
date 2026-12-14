@@ -13,8 +13,29 @@ import 'debug_protocol.dart';
 
 class DebugConsole {
   Future<int> run(String filename) async {
+    final output = stdout.nonBlocking;
+    var outputPending = false;
+    Future<void>? flushing;
+    final queued = <String>[];
     void emit(Map<String, Object?> event) {
-      stdout.writeln(jsonEncode(event));
+      final line = jsonEncode(event);
+      if (flushing == null) {
+        output.writeln(line);
+      } else {
+        queued.add(line);
+      }
+      outputPending = true;
+    }
+
+    Future<void> flushOutput() async {
+      if (!outputPending) return;
+      outputPending = false;
+      await (flushing = output.flush());
+      flushing = null;
+      for (final line in queued) {
+        output.writeln(line);
+      }
+      queued.clear();
     }
 
     final controller = DebugController();
@@ -23,6 +44,8 @@ class DebugConsole {
 
     StreamSubscription<String>? commands;
     Completer<void>? waiting;
+    int? inputPrompt;
+    var nextInputPrompt = 0;
 
     void wake() {
       final pending = waiting;
@@ -43,7 +66,9 @@ class DebugConsole {
           ? engine.load(source)
           : engine.compile(source, filename: path, strict: true);
 
-      if (bytecode.sourceLocations.isEmpty) {
+      final locations = <String, Set<int>>{};
+      _collectLocations(bytecode, locations);
+      if (locations.isEmpty) {
         throw StateError('No source mapping available. Rebuild the program.');
       }
 
@@ -56,6 +81,18 @@ class DebugConsole {
                 final decoded = jsonDecode(line);
 
                 if (decoded is Map && decoded['command'] == 'input') {
+                  final prompt = decoded['promptId'];
+                  if (prompt != null &&
+                      (prompt != inputPrompt || inputs.isNotEmpty)) {
+                    emit({
+                      'event': 'response',
+                      'success': false,
+                      'command': 'input',
+                      'requestId': decoded['requestId'],
+                      'message': 'This input prompt is no longer waiting.',
+                    });
+                    return;
+                  }
                   final value = decoded['text'];
 
                   if (value is! String) {
@@ -75,6 +112,7 @@ class DebugConsole {
                     'success': true,
                     'command': 'input',
                     'requestId': decoded['requestId'],
+                    'promptId': ?prompt,
                   });
                 } else {
                   emit(protocol.handle(line));
@@ -103,7 +141,14 @@ class DebugConsole {
 
       final vm = VirtualMachine(
         onPrint: (value) {
-          emit({'event': 'output', 'text': value.toString()});
+          final text = value.toString();
+          const lineLimit = 32768;
+          emit({
+            'event': 'output',
+            'text': text.length <= lineLimit
+                ? text
+                : '${text.substring(0, lineLimit)}… [debug output line truncated]',
+          });
         },
       );
 
@@ -111,17 +156,24 @@ class DebugConsole {
         'event': 'ready',
         'protocolVersion': 1,
         'file': path,
-        'sources': {path, ..._sourceFiles(bytecode)}.toList(),
+        'sources': {path, ...locations.keys}.toList(),
+        'breakpointLines': {
+          for (final entry in locations.entries)
+            entry.key: entry.value.toList()..sort(),
+        },
       });
 
       await vm.debugRun(
         bytecode,
         controller: controller,
+        onYield: flushOutput,
         onInput: (prompt) async {
+          inputPrompt = ++nextInputPrompt;
           emit({
             'event': 'inputPrompt',
             'text': prompt,
             'waiting': inputs.isEmpty,
+            'promptId': inputPrompt,
           });
 
           while (inputs.isEmpty && !controller.stopRequested) {
@@ -130,6 +182,7 @@ class DebugConsole {
             waiting = null;
           }
 
+          inputPrompt = null;
           return controller.stopRequested ? null : inputs.removeFirst();
         },
         onPause: (snapshot) async {
@@ -161,16 +214,16 @@ class DebugConsole {
       return 1;
     } finally {
       await commands?.cancel();
-      await stdout.flush();
+      await flushOutput();
     }
   }
 
-  Iterable<String> _sourceFiles(Bytecode bytecode) sync* {
-    yield* bytecode.sourceLocations.values
-        .map((location) => location.file)
-        .toSet();
+  void _collectLocations(Bytecode bytecode, Map<String, Set<int>> locations) {
+    for (final location in bytecode.sourceLocations.values) {
+      locations.putIfAbsent(location.file, () => {}).add(location.line);
+    }
     for (final function in bytecode.constants.whereType<FunctionPrototype>()) {
-      yield* _sourceFiles(function.bytecode);
+      _collectLocations(function.bytecode, locations);
     }
   }
 }

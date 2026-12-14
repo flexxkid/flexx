@@ -9,6 +9,8 @@ class DebugProtocol {
   DebugProtocol(this.controller);
 
   Map<String, Object?> handle(String input) {
+    Object? requestId;
+    Object? command;
     try {
       final decoded = jsonDecode(input);
 
@@ -16,7 +18,8 @@ class DebugProtocol {
         throw const FormatException('Expected a JSON command object.');
       }
 
-      final command = decoded['command'];
+      command = decoded['command'];
+      requestId = decoded['requestId'];
 
       switch (command) {
         case 'setBreakpoint':
@@ -77,6 +80,8 @@ class DebugProtocol {
         'event': 'response',
         'success': false,
         'message': error.toString(),
+        'requestId': ?requestId,
+        'command': ?command,
       };
     }
   }

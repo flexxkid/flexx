@@ -57,6 +57,17 @@ class Environment {
     throw Exception('Undefined variable "$name".');
   }
 
+  // Nearest bindings come first, so the debugger can stop at its preview
+  // limit without flattening the lexical environment of every frame.
+  Iterable<MapEntry<String, Object?>> debugBindings() sync* {
+    final seen = <String>{};
+    for (Environment? scope = this; scope != null; scope = scope.enclosing) {
+      for (final binding in scope._values.entries) {
+        if (seen.add(binding.key)) yield binding;
+      }
+    }
+  }
+
   Map<String, Object?> visibleBindings() {
     return Map.unmodifiable({...?enclosing?.visibleBindings(), ..._values});
   }

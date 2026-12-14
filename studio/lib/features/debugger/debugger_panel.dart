@@ -13,6 +13,8 @@ class DebuggerPanel extends StatefulWidget {
   final bool autoStart;
   final bool embedded;
   final VoidCallback? onClose;
+  final VoidCallback? onHide;
+  final VoidCallback? onRestart;
 
   const DebuggerPanel({
     super.key,
@@ -21,6 +23,8 @@ class DebuggerPanel extends StatefulWidget {
     this.autoStart = true,
     this.embedded = false,
     this.onClose,
+    this.onHide,
+    this.onRestart,
   });
 
   @override
@@ -42,6 +46,7 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
   int selectedFrame = 0;
 
   Map<String, dynamic>? previousSnapshot;
+  int _sessionId = 0;
 
   @override
   void initState() {
@@ -75,13 +80,13 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
   }
 
   void _debugCommand(String command) {
-    if (debugger.paused) {
+    if (debugger.canResume) {
       debugger.send(command);
     }
   }
 
   void _toggleCurrentBreakpoint() {
-    final location = debugger.snapshot?['location'];
+    final location = _selectedLocation;
 
     if (location is Map &&
         location['file'] is String &&
@@ -95,7 +100,7 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
 
   int _sourceRequest = 0;
 
-  Future<void> _loadSource(String path) async {
+  Future<void> _loadSource(String path, [int? line]) async {
     final request = ++_sourceRequest;
     var filePath = path;
     var lines = ['Source file is unavailable.'];
@@ -114,12 +119,7 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
       displayedFile = filePath;
       sourceLines = lines;
     });
-    final location = debugger.snapshot?['location'];
-    if (location is Map &&
-        location['file'] == filePath &&
-        location['line'] is int) {
-      _scrollTo(location['line'] as int);
-    }
+    if (line != null) _scrollTo(line);
   }
 
   void _changed() {
@@ -127,31 +127,46 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
 
     final snapshot = debugger.snapshot;
 
-    setState(() {
-      if (snapshot != null && !identical(previousSnapshot, snapshot)) {
-        previousSnapshot = snapshot;
-        selectedFrame = 0;
+    if (_sessionId != debugger.sessionId) {
+      _sessionId = debugger.sessionId;
+      input.clear();
+      _sourceRequest++;
+    }
+    if (!identical(previousSnapshot, snapshot)) {
+      previousSnapshot = snapshot;
+      selectedFrame = 0;
+      _navigateFrame();
+    }
+    setState(() {});
+  }
 
-        final location = snapshot['location'];
+  Map? get _selectedLocation {
+    final currentFrames = frames;
+    if (selectedFrame < currentFrames.length) {
+      final location = currentFrames[selectedFrame]['location'];
+      if (location is Map) return location;
+    }
+    final location = debugger.snapshot?['location'];
+    return selectedFrame == 0 && location is Map ? location : null;
+  }
 
-        if (location is Map && location['file'] is String) {
-          final path = location['file'] as String;
-
-          if (path != displayedFile) {
-            _loadSource(path);
-          }
-
-          if (location['line'] is int) {
-            _scrollTo(location['line'] as int);
-          }
-        }
-      }
-    });
+  void _navigateFrame() {
+    final location = _selectedLocation;
+    if (location == null || location['file'] is! String) return;
+    final file = location['file'] as String;
+    final line = location['line'] is int ? location['line'] as int : null;
+    if (file != displayedFile) {
+      unawaited(_loadSource(file, line));
+    } else {
+      _sourceRequest++;
+      if (line != null) _scrollTo(line);
+    }
   }
 
   void _scrollTo(int line) {
+    final request = _sourceRequest;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !sourceScroll.hasClients) {
+      if (!mounted || request != _sourceRequest || !sourceScroll.hasClients) {
         return;
       }
 
@@ -200,7 +215,7 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
           _control(
             Icons.play_arrow,
             'Continue',
-            debugger.paused,
+            debugger.canResume,
             () => debugger.send('continue'),
           ),
           _control(
@@ -212,29 +227,33 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
           _control(
             Icons.arrow_downward,
             'Step Into',
-            debugger.paused,
+            debugger.canResume,
             () => debugger.send('stepInto'),
           ),
           _control(
             Icons.arrow_forward,
             'Step Over',
-            debugger.paused,
+            debugger.canResume,
             () => debugger.send('stepOver'),
           ),
           _control(
             Icons.arrow_upward,
             'Step Out',
-            debugger.paused,
+            debugger.canResume,
             () => debugger.send('stepOut'),
           ),
           _control(
             Icons.stop,
             'Stop',
-            debugger.active,
+            debugger.canStop,
             () => unawaited(debugger.stop()),
           ),
           _control(Icons.restart_alt, 'Restart', debugger.canRestart, () {
-            unawaited(debugger.start(widget.sourcePath));
+            if (widget.onRestart case final restart?) {
+              restart();
+            } else {
+              unawaited(debugger.restart(widget.sourcePath));
+            }
           }),
           _control(
             Icons.clear_all,
@@ -248,10 +267,12 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
   }
 
   Widget _sourceView() {
-    final location = debugger.snapshot?['location'];
+    final location = _selectedLocation;
 
     final activeLine =
-        debugger.paused && location is Map && location['file'] == displayedFile
+        (debugger.paused || debugger.state == 'failed') &&
+            location != null &&
+            location['file'] == displayedFile
         ? location['line']
         : null;
 
@@ -280,6 +301,9 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
               final isActive = activeLine == line;
 
               final marked = breakpoints.contains(line);
+              final verified = displayedFile == null
+                  ? null
+                  : debugger.breakpointVerified(displayedFile!, line);
 
               return ColoredBox(
                 color: isActive
@@ -298,7 +322,7 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
                       child: SizedBox(
                         width: 30,
                         child: Icon(
-                          marked
+                          marked && verified != false
                               ? Icons.circle
                               : isActive
                               ? Icons.arrow_right
@@ -345,12 +369,20 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
   }
 
   Widget _variables() {
+    final currentFrames = frames;
+    final parameters = selectedFrame < currentFrames.length
+        ? currentFrames[selectedFrame]['parameters']
+        : null;
     return ListView(
       children: [
         for (final entry in variables.entries)
           ListTile(
             dense: true,
-            title: Text(entry.key.toString()),
+            title: Text(
+              parameters is List && parameters.contains(entry.key)
+                  ? '${entry.key} (parameter)'
+                  : entry.key.toString(),
+            ),
             subtitle: SelectableText(
               entry.value.toString(),
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
@@ -366,10 +398,18 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
   }
 
   Widget _callStack() {
+    final currentFrames = frames;
+    final omitted = debugger.snapshot?['omittedFrames'] as int? ?? 0;
     return ListView.builder(
-      itemCount: frames.length,
+      itemCount: currentFrames.length + (omitted == 0 ? 0 : 1),
       itemBuilder: (context, index) {
-        final frame = frames[index];
+        if (index == currentFrames.length) {
+          return ListTile(
+            dense: true,
+            title: Text('$omitted older frames omitted'),
+          );
+        }
+        final frame = currentFrames[index];
 
         final location = frame['location'];
 
@@ -377,7 +417,7 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
           dense: true,
           selected: selectedFrame == index,
           leading: const Icon(Icons.account_tree_outlined, size: 18),
-          title: Text(frame['function'].toString()),
+          title: Text('#$index  ${frame['function']}'),
           subtitle: Text(
             location is Map
                 ? 'Line ${location['line']}'
@@ -385,17 +425,8 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
                       '${frame['instructionPointer']}',
           ),
           onTap: () {
-            setState(() {
-              selectedFrame = index;
-
-              if (location is Map && location['file'] is String) {
-                _loadSource(location['file'] as String);
-
-                if (location['line'] is int) {
-                  _scrollTo(location['line'] as int);
-                }
-              }
-            });
+            setState(() => selectedFrame = index);
+            _navigateFrame();
           },
         );
       },
@@ -404,12 +435,21 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
 
   Widget _operandStack() {
     final values = debugger.snapshot?['operandStack'];
+    final offset = debugger.snapshot?['operandOffset'] as int? ?? 0;
 
     return ListView(
       children: [
+        if (offset > 0)
+          ListTile(
+            dense: true,
+            title: Text('$offset earlier operands omitted'),
+          ),
         if (values is List)
           for (var i = 0; i < values.length; i++)
-            ListTile(dense: true, title: SelectableText('$i: ${values[i]}')),
+            ListTile(
+              dense: true,
+              title: SelectableText('${i + offset}: ${values[i]}'),
+            ),
       ],
     );
   }
@@ -426,7 +466,11 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
                 color: Colors.redAccent,
                 size: 13,
               ),
-              title: Text('Line $line'),
+              title: Text(
+                debugger.breakpointVerified(entry.key, line) == false
+                    ? 'Line $line — no executable location'
+                    : 'Line $line',
+              ),
               subtitle: Text(entry.key, overflow: TextOverflow.ellipsis),
               trailing: IconButton(
                 tooltip: 'Remove breakpoint',
@@ -470,22 +514,31 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
   }
 
   void _sendInput() {
-    if (!debugger.canSendInput) return;
-    debugger.send('input', {'text': input.text});
-
-    input.clear();
+    if (debugger.sendInput(input.text)) input.clear();
   }
 
   Widget _outputPanel() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-          child: Text(
-            debugger.waitingForInput ? 'WAITING FOR INPUT' : 'DEBUG OUTPUT',
-            style: Theme.of(context).textTheme.labelSmall,
-          ),
+        Row(
+          children: [
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                debugger.waitingForInput ? 'WAITING FOR INPUT' : 'DEBUG OUTPUT',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+            ),
+            if (debugger.outputTruncated) const Text('Earlier output omitted'),
+            IconButton(
+              tooltip: 'Clear debug output',
+              onPressed: debugger.output.isEmpty ? null : debugger.clearOutput,
+              icon: const Icon(Icons.delete_outline, size: 16),
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 36, height: 28),
+            ),
+          ],
         ),
         Expanded(
           child: SingleChildScrollView(
@@ -503,12 +556,12 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
             controller: input,
             enabled: debugger.canSendInput,
             onSubmitted: (_) => _sendInput(),
+            inputFormatters: [LengthLimitingTextInputFormatter(65536)],
             decoration: InputDecoration(
-              hintText: debugger.waitingForInput
-                  ? 'Enter program input'
-                  : 'Queue program input',
+              hintText: 'Enter program input',
               isDense: true,
               suffixIcon: IconButton(
+                tooltip: 'Send debug input',
                 onPressed: debugger.canSendInput ? _sendInput : null,
                 icon: const Icon(Icons.send),
               ),
@@ -529,10 +582,21 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
             leading: const Icon(Icons.bug_report_outlined),
             title: const Text('Flexx Debugger'),
             subtitle: Text('Session: ${debugger.state}'),
-            trailing: IconButton(
-              tooltip: 'Close debugger',
-              icon: const Icon(Icons.close),
-              onPressed: _closeDebugger,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.onHide != null)
+                  IconButton(
+                    tooltip: 'Hide debugger',
+                    icon: const Icon(Icons.visibility_off_outlined),
+                    onPressed: widget.onHide,
+                  ),
+                IconButton(
+                  tooltip: 'Close debugger',
+                  icon: const Icon(Icons.close),
+                  onPressed: _closeDebugger,
+                ),
+              ],
             ),
           ),
           const Divider(height: 1),
@@ -541,21 +605,16 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                if (constraints.maxWidth < 600 &&
-                    constraints.maxHeight >= 300) {
-                  return Column(
-                    children: [
-                      Expanded(flex: 3, child: _sourceView()),
-                      const Divider(height: 1),
-                      Expanded(flex: 2, child: _inspectionPanel()),
-                    ],
-                  );
-                }
-
-                return Row(
+                final stacked =
+                    constraints.maxWidth < 600 && constraints.maxHeight >= 300;
+                return Flex(
+                  direction: stacked ? Axis.vertical : Axis.horizontal,
                   children: [
                     Expanded(flex: 3, child: _sourceView()),
-                    const VerticalDivider(width: 1),
+                    if (stacked)
+                      const Divider(height: 1)
+                    else
+                      const VerticalDivider(width: 1),
                     Expanded(flex: 2, child: _inspectionPanel()),
                   ],
                 );

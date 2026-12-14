@@ -71,9 +71,14 @@ class ModuleResolver {
       if (statement is ImportStatement) {
         final module = _load(statement.path, filename);
 
-        result.add(
-          ConstantDeclaration(statement.alias, VariableExpression(module)),
+        final binding = ConstantDeclaration(
+          statement.alias,
+          VariableExpression(module),
         );
+        if (statementLocations[statement] case final location?) {
+          statementLocations[binding] = location;
+        }
+        result.add(binding);
 
         continue;
       }

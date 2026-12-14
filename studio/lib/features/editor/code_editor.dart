@@ -11,6 +11,7 @@ import '../../core/theme/studio_theme.dart';
 class CodeEditor extends StatefulWidget {
   final bool readOnly;
   final Set<int> breakpoints;
+  final Set<int> unresolvedBreakpoints;
   final int? executionLine;
   final ValueChanged<int>? onToggleBreakpoint;
 
@@ -23,6 +24,7 @@ class CodeEditor extends StatefulWidget {
     required this.document,
     this.readOnly = false,
     this.breakpoints = const <int>{},
+    this.unresolvedBreakpoints = const <int>{},
     this.executionLine,
     this.onToggleBreakpoint,
 
@@ -106,6 +108,7 @@ class _CodeEditorState extends State<CodeEditor> {
                 visualLineHeight: _layout!.preferredLineHeight,
                 executionLine: widget.executionLine,
                 breakpoints: widget.breakpoints,
+                unresolvedBreakpoints: widget.unresolvedBreakpoints,
                 errorLines: errorLines,
                 onToggleBreakpoint: widget.onToggleBreakpoint,
               ),

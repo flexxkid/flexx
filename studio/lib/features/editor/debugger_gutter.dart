@@ -12,6 +12,7 @@ class DebuggerGutter extends StatelessWidget {
 
   final Set<int> breakpoints;
   final Set<int> errorLines;
+  final Set<int> unresolvedBreakpoints;
 
   final ValueChanged<int>? onToggleBreakpoint;
   final double Function(int)? lineTop;
@@ -28,6 +29,7 @@ class DebuggerGutter extends StatelessWidget {
     this.executionLine,
     this.breakpoints = const <int>{},
     this.errorLines = const <int>{},
+    this.unresolvedBreakpoints = const <int>{},
     this.fontSize = 14,
     this.topPadding = 12,
   });
@@ -95,6 +97,7 @@ class DebuggerGutter extends StatelessWidget {
 
   Widget _line(ThemeData theme, int line) {
     final marked = breakpoints.contains(line);
+    final unresolved = unresolvedBreakpoints.contains(line);
 
     final executing = executionLine == line;
 
@@ -119,7 +122,9 @@ class DebuggerGutter extends StatelessWidget {
         children: [
           if (onToggleBreakpoint != null)
             Tooltip(
-              message: marked
+              message: unresolved
+                  ? 'Remove unverified breakpoint at line $line (no executable location)'
+                  : marked
                   ? 'Remove breakpoint at line $line'
                   : 'Add breakpoint at line $line',
               child: InkWell(
@@ -130,7 +135,7 @@ class DebuggerGutter extends StatelessWidget {
                   child: Icon(
                     executing
                         ? Icons.arrow_right
-                        : marked
+                        : marked && !unresolved
                         ? Icons.circle
                         : Icons.circle_outlined,
                     size: executing ? 21 : 12,

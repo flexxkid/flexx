@@ -16,6 +16,7 @@ class _CallFrame {
   final int instructionPointer;
   final int stackBase;
   final String function;
+  final List<String> parameters;
 
   const _CallFrame({
     required this.bytecode,
@@ -24,6 +25,7 @@ class _CallFrame {
     required this.instructionPointer,
     required this.stackBase,
     required this.function,
+    required this.parameters,
   });
 }
 
@@ -46,6 +48,7 @@ class VirtualMachine {
   bool _halted = false;
   bool _busy = false;
   String _function = '<main>';
+  List<String> _parameters = const [];
 
   VirtualMachine({
     Environment? environment,
@@ -65,6 +68,7 @@ class VirtualMachine {
 
   void _initialize(Bytecode bytecode) {
     _function = '<main>';
+    _parameters = const [];
     _stack.clear();
     _frames.clear();
     _stackBase = 0;
@@ -93,36 +97,63 @@ class VirtualMachine {
     }
   }
 
+  static const _debugValueLimit = 300;
+  static const _debugFrameLimit = 64;
+  static const _debugBindingLimit = 48;
+  static const _debugOperandLimit = 128;
+
   String _debugValue(Object? value, [int depth = 0]) {
-    if (value is List) {
-      if (depth >= 2) {
-        return '<list: ${value.length}>';
-      }
-
-      return '[${value.take(20).map((v) => _debugValue(v, depth + 1)).join(', ')}]';
+    final String text;
+    if (value is ModuleNamespace) {
+      text =
+          '<module: ${value.keys.take(6).join(', ')}'
+          '${value.length > 6 ? ', …' : ''}>';
+    } else if (value is List) {
+      if (depth >= 2) return '<list: ${value.length}>';
+      text =
+          '[${value.take(6).map((item) => _debugValue(item, depth + 1)).join(', ')}'
+          '${value.length > 6 ? ', …' : ''}]';
+    } else if (value is Map) {
+      if (depth >= 2) return '<map: ${value.length}>';
+      final entries = value.entries
+          .take(6)
+          .map(
+            (entry) =>
+                '${_debugValue(entry.key, depth + 1)}: '
+                '${_debugValue(entry.value, depth + 1)}',
+          );
+      text = '{${entries.join(', ')}${value.length > 6 ? ', …' : ''}}';
+    } else {
+      text = value.toString();
     }
-
-    if (value is Map) {
-      if (depth >= 2) {
-        return '<map: ${value.length}>';
-      }
-
-      return '{${value.entries.take(20).map((e) => '${_debugValue(e.key, depth + 1)}: '
-          '${_debugValue(e.value, depth + 1)}').join(', ')}}';
-    }
-
-    final text = value.toString();
-
-    return text.length > 300 ? '${text.substring(0, 300)}...' : text;
+    return text.length > _debugValueLimit
+        ? '${text.substring(0, _debugValueLimit)}…'
+        : text;
   }
 
-  Map<String, String> _debugBindings(Environment env) => {
-    for (final entry in env.visibleBindings().entries)
-      if (entry.value is! NativeFunction && !entry.key.startsWith('@'))
-        entry.key: _debugValue(entry.value),
-  };
+  Map<String, String> _debugBindings(Environment env) {
+    final entries = env
+        .debugBindings()
+        .where(
+          (entry) =>
+              entry.value is! NativeFunction && !entry.key.startsWith('@'),
+        )
+        .take(_debugBindingLimit + 1);
+    final values = <String, String>{};
+    for (final entry in entries) {
+      if (values.length == _debugBindingLimit) {
+        values['…'] = 'Additional bindings omitted';
+        break;
+      }
+      values[entry.key] = _debugValue(entry.value);
+    }
+    return values;
+  }
 
   DebugSnapshot _snapshot(DebugController controller, int address) {
+    final firstOperand = _stack.length > _debugOperandLimit
+        ? _stack.length - _debugOperandLimit
+        : 0;
     return DebugSnapshot(
       state: controller.state,
       reason: controller.reason,
@@ -134,16 +165,25 @@ class VirtualMachine {
           instructionPointer: address,
           location: _bytecode.locationAt(address),
           variables: _debugBindings(_currentEnvironment),
+          parameters: _parameters,
         ),
-        for (final frame in _frames.reversed)
+        for (final frame in _frames.reversed.take(_debugFrameLimit - 1))
           DebugFrame(
             function: frame.function,
             instructionPointer: frame.instructionPointer - 1,
             location: frame.bytecode.locationAt(frame.instructionPointer - 1),
             variables: _debugBindings(frame.environment),
+            parameters: frame.parameters,
           ),
       ],
-      operandStack: _stack.map((v) => _debugValue(v)).toList(),
+      omittedFrames: _frames.length >= _debugFrameLimit
+          ? _frames.length - _debugFrameLimit + 1
+          : 0,
+      operandOffset: firstOperand,
+      operandStack: [
+        for (var index = firstOperand; index < _stack.length; index++)
+          _debugValue(_stack[index]),
+      ],
     );
   }
 
@@ -154,6 +194,7 @@ class VirtualMachine {
     void Function(DebugSnapshot, Object)? onFailure,
     bool pauseOnEntry = true,
     Future<String?> Function(String)? onInput,
+    Future<void> Function()? onYield,
   }) async {
     if (_busy) {
       throw StateError('VM is already executing.');
@@ -191,6 +232,7 @@ class VirtualMachine {
         if (input != null) await input;
 
         if (++count % 256 == 0) {
+          if (onYield != null) await onYield();
           await Future<void>.delayed(Duration.zero);
         }
       }
@@ -602,12 +644,14 @@ class VirtualMachine {
         instructionPointer: _instructionPointer,
         stackBase: _stackBase,
         function: _function,
+        parameters: _parameters,
       ),
     );
 
     _stackBase = _stack.length;
     _bytecode = prototype.bytecode;
     _function = prototype.name;
+    _parameters = prototype.parameters;
     _instructionPointer = 0;
     _currentEnvironment = localEnvironment;
     _scopeRoot = localEnvironment;
@@ -627,6 +671,7 @@ class VirtualMachine {
 
     _bytecode = frame.bytecode;
     _function = frame.function;
+    _parameters = frame.parameters;
     _currentEnvironment = frame.environment;
     _scopeRoot = frame.scopeRoot;
     _instructionPointer = frame.instructionPointer;

@@ -141,7 +141,7 @@ class DebugController {
     final changedSincePause =
         location != null &&
         (_pausedLocation == null ||
-            !location.sameLine(_pausedLocation!) ||
+            !location.sameStatement(_pausedLocation!) ||
             callDepth != _pausedDepth ||
             revisited);
 
@@ -168,7 +168,7 @@ class DebugController {
         _mode == DebugMode.stepOver &&
         location != null &&
         _pausedLocation != null &&
-        location.sameLine(_pausedLocation!) &&
+        location.sameStatement(_pausedLocation!) &&
         callDepth == _pausedDepth &&
         !revisited;
 

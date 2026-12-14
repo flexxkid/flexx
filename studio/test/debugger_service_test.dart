@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flexx_studio/core/services/debugger_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -90,5 +93,62 @@ void main() {
     debugger.handleEvent('Invalid JSON');
 
     expect(debugger.output, contains('Invalid JSON'));
+  });
+  test(
+    'restores unrelated breakpoints without overwriting an early edit',
+    () async {
+      final pending = Completer<String?>();
+      final saves = <String>[];
+      final restored = StudioDebugger(
+        persistBreakpoints: true,
+        readBreakpoints: () => pending.future,
+        writeBreakpoints: (value) async => saves.add(value),
+      );
+      addTearDown(restored.dispose);
+      final restore = restored.restoreBreakpoints();
+      expect(restored.restoreBreakpoints(), same(restore));
+      restored.toggleBreakpoint('early.flexx', 2);
+      pending.complete('{"existing.flexx":[1],"early.flexx":[3]}');
+      await restore;
+      await restored.flushBreakpoints();
+      expect(restored.breakpoints, {
+        'existing.flexx': {1},
+        'early.flexx': {2, 3},
+      });
+      expect(saves.single, contains('"existing.flexx"'));
+    },
+  );
+
+  test(
+    'canonicalizes symlink breakpoints and identifies unmapped lines',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'flexx-breakpoint-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = await File('${directory.path}/main.flexx').create();
+      final link = await Link('${directory.path}/alias.flexx')
+          .create(file.path);
+      debugger.toggleBreakpoint(link.path, 2);
+      debugger.handleEvent(
+        '{"event":"ready","breakpointLines":{"${file.path}":[2]}}',
+      );
+      expect(debugger.breakpoints[file.path], {2});
+      expect(debugger.breakpointVerified(link.path, 2), isTrue);
+      expect(debugger.breakpointVerified(file.path, 7), isFalse);
+      debugger.toggleBreakpoint(file.path, 2);
+      expect(debugger.breakpoints, isEmpty);
+    },
+  );
+
+  test('clear and output retention preserve debugger state', () {
+    debugger.handleEvent('{"event":"paused"}');
+    debugger.handleEvent('{"event":"output","text":"${'x' * 250000}"}');
+    expect(debugger.output.length, 200000);
+    expect(debugger.outputTruncated, isTrue);
+    debugger.clearOutput();
+    expect(debugger.output, isEmpty);
+    expect(debugger.outputTruncated, isFalse);
+    expect(debugger.paused, isTrue);
   });
 }

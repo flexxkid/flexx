@@ -19,6 +19,9 @@ class SourceLocation {
     return file == other.file && line == other.line;
   }
 
+  bool sameStatement(SourceLocation other) =>
+      sameLine(other) && column == other.column;
+
   Map<String, Object?> toJson() => {
     'file': file,
     'line': line,
@@ -53,12 +56,14 @@ class DebugFrame {
   final int instructionPointer;
   final SourceLocation? location;
   final Map<String, String> variables;
+  final List<String> parameters;
 
   DebugFrame({
     required this.function,
     required this.instructionPointer,
     required this.location,
     required Map<String, String> variables,
+    this.parameters = const [],
   }) : variables = Map.unmodifiable(variables);
 
   Map<String, Object?> toJson() => {
@@ -66,6 +71,7 @@ class DebugFrame {
     'instructionPointer': instructionPointer,
     'location': location?.toJson(),
     'variables': variables,
+    if (parameters.isNotEmpty) 'parameters': parameters,
   };
 }
 
@@ -76,6 +82,8 @@ class DebugSnapshot {
   final int instructionPointer;
   final List<DebugFrame> callStack;
   final List<String> operandStack;
+  final int omittedFrames;
+  final int operandOffset;
 
   DebugSnapshot({
     required this.state,
@@ -84,6 +92,8 @@ class DebugSnapshot {
     required this.instructionPointer,
     required List<DebugFrame> callStack,
     required List<String> operandStack,
+    this.omittedFrames = 0,
+    this.operandOffset = 0,
   }) : callStack = List.unmodifiable(callStack),
        operandStack = List.unmodifiable(operandStack);
 
@@ -94,5 +104,7 @@ class DebugSnapshot {
     'instructionPointer': instructionPointer,
     'callStack': callStack.map((frame) => frame.toJson()).toList(),
     'operandStack': operandStack,
+    if (omittedFrames != 0) 'omittedFrames': omittedFrames,
+    if (operandOffset != 0) 'operandOffset': operandOffset,
   };
 }
