@@ -1,10 +1,9 @@
 import '../optimizer/optimization_dialog.dart';
+import '../../core/services/atomic_file_service.dart';
 import '../../core/models/debugger_workspace.dart';
 import '../debugger/debugger_panel.dart';
 
 import 'dart:async';
-
-import 'package:window_manager/legacy.dart';
 
 import '../../core/settings/studio_preferences.dart';
 import '../editor/completion_engine.dart';
@@ -33,24 +32,48 @@ import '../explorer/file_explorer.dart';
 
 enum _CloseDecision { save, discard, cancel }
 
+enum _Operation {
+  idle,
+  preparing,
+  checking,
+  building,
+  running,
+  inspecting,
+  startingDebugger,
+  optimizing,
+  stopping,
+}
+
 class StudioShell extends StatefulWidget {
   final VoidCallback onToggleTheme;
   final bool detectCompiler;
+  final Future<void> Function()? flushTheme;
+  final CompilerSession? compilerSession;
 
   const StudioShell({
     super.key,
     required this.onToggleTheme,
     this.detectCompiler = true,
+    this.flushTheme,
+    this.compilerSession,
   });
 
   @override
   State<StudioShell> createState() => _StudioShellState();
 }
 
-class _StudioShellState extends State<StudioShell> with WindowListener {
+class _StudioShellState extends State<StudioShell> {
+  static const _windowChannel = MethodChannel('flexx/window');
+  final _terminalKey = GlobalKey<StudioTerminalState>();
+  final _replKey = GlobalKey<StudioTerminalState>();
+
   late final StudioPreferences _preferences = StudioPreferences();
 
   Timer? _sessionTimer;
+  Timer? _outputTimer;
+  String _pendingOutput = '';
+  Future<void> _sessionSave = Future.value();
+  Future<void> _fontSave = Future.value();
 
   double _editorFontSize = 14;
 
@@ -59,15 +82,39 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
   final List<EditorDocument> _documents = [];
 
-  final CompilerSession _compilerSession = CompilerSession();
+  late final CompilerSession _compilerSession =
+      widget.compilerSession ?? CompilerSession();
 
   List<CompilerDiagnostic> _diagnostics = [];
 
   String _output = '';
   String _bytecode = '';
+  String? _inspectionPath;
+  EditorDocument? _checkedDocument;
+  String? _diagnosticSource;
   String _operationStatus = 'Ready';
 
-  bool _executing = false;
+  _Operation _operation = _Operation.idle;
+  bool get _executing => _operation != _Operation.idle;
+  bool get _canStopOperation => switch (_operation) {
+    _Operation.preparing ||
+    _Operation.checking ||
+    _Operation.building ||
+    _Operation.running ||
+    _Operation.inspecting ||
+    _Operation.startingDebugger => true,
+    _ => false,
+  };
+  bool get _canSave =>
+      !_restoringSession &&
+      !_executing &&
+      _debugSource == null &&
+      !_documents.any((document) => document.isSaving);
+  bool get _canCloseTabs =>
+      !_executing && _debugSource == null && !_closingApplication;
+  bool get _canEdit =>
+      !_executing && _debugSource == null && !(_active?.isArtifact ?? true);
+  bool get _canBuild => _canCompile && (_active?.isSource ?? false);
   bool _acceptingInput = false;
   bool _checked = false;
 
@@ -105,7 +152,9 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     if (widget.detectCompiler) {
       _detectCompiler();
 
-      windowManager.addListener(this);
+      _windowChannel.setMethodCallHandler((call) async {
+        if (call.method == 'requestClose') await _onWindowClose();
+      });
 
       _restoreSession();
     } else {
@@ -132,25 +181,27 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     _restoringSession = true;
 
     try {
-      final workspace = await _preferences.workspace();
-      final files = await _preferences.openFiles();
-      final active = await _preferences.activeFile();
+      final (:workspace, :files, :active) = await _preferences.session();
       final fontSize = await _preferences.fontSize();
+      final restoredWorkspace =
+          workspace != null && await Directory(workspace).exists()
+          ? workspace
+          : null;
 
       if (!mounted) return;
 
       setState(() {
         _editorFontSize = fontSize;
 
-        if (workspace != null && Directory(workspace).existsSync()) {
-          _workspace = workspace;
+        if (restoredWorkspace != null && _workspace == null) {
+          _workspace = restoredWorkspace;
         }
       });
 
       for (final path in files) {
         if (!mounted) return;
 
-        if (File(path).existsSync()) {
+        if (await File(path).exists()) {
           await _openFile(path);
         }
       }
@@ -171,25 +222,27 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
       _error(error);
     } finally {
       _restoringSession = false;
+      if (mounted) setState(() {});
     }
   }
 
-  Future<void> _persistSession() async {
-    if (!widget.detectCompiler || _restoringSession) {
-      return;
-    }
-
-    try {
-      await _preferences.saveSession(
-        workspace: _workspace,
-        files: _documents.map((document) {
-          return document.path;
-        }).toList(),
-        activeFile: _active?.path,
-      );
-    } catch (error) {
-      debugPrint('Unable to save Studio session: $error');
-    }
+  Future<void> _persistSession() {
+    if (!widget.detectCompiler || _restoringSession) return _sessionSave;
+    final workspace = _workspace;
+    final files = _documents.map((document) => document.path).toList();
+    final active = _active?.path;
+    _sessionSave = _sessionSave.then((_) async {
+      try {
+        await _preferences.saveSession(
+          workspace: workspace,
+          files: files,
+          activeFile: active,
+        );
+      } catch (error) {
+        debugPrint('Unable to save Studio session: $error');
+      }
+    });
+    return _sessionSave;
   }
 
   void _scheduleSessionSave() {
@@ -203,6 +256,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _recentWorkspaces() async {
+    if (_restoringSession) return;
     try {
       final recent = await _preferences.recentWorkspaces();
 
@@ -248,7 +302,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _autocomplete() async {
-    if (_debugSource != null || _executing) return;
+    if (!_canEdit) return;
 
     final document = _active;
 
@@ -289,7 +343,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _search({bool replaceMode = false}) async {
-    if (replaceMode && (_debugSource != null || _executing)) {
+    if (replaceMode && !_canEdit) {
       return;
     }
 
@@ -329,6 +383,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     document.controller.selection = TextSelection.collapsed(
       offset: DocumentSearch.lineOffset(document.controller.text, line),
     );
+    _revealLine(document, line);
   }
 
   void _changeFontSize(double value) {
@@ -337,9 +392,12 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     });
 
     if (widget.detectCompiler) {
-      _preferences.setFontSize(_editorFontSize).catchError((Object error) {
-        debugPrint('Unable to save editor font: $error');
-      });
+      final size = _editorFontSize;
+      _fontSave = _fontSave
+          .then((_) => _preferences.setFontSize(size))
+          .catchError((Object error) {
+            debugPrint('Unable to save editor font: $error');
+          });
     }
   }
 
@@ -401,11 +459,12 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     );
   }
 
-  @override
-  Future<void> onWindowClose() async {
+  Future<void> _onWindowClose() async {
     if (_closingApplication || !mounted) return;
 
-    if (_documents.any((document) => document.isSaving)) {
+    if (_restoringSession ||
+        _operation == _Operation.optimizing ||
+        _documents.any((document) => document.isSaving)) {
       _message('Wait for the current save operation to finish.');
       return;
     }
@@ -464,16 +523,28 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
       await _compilerSession.stop();
 
-      await windowManager.destroy();
+      await Future.wait([
+        if (_terminalKey.currentState case final terminal?) terminal.stop(),
+        if (_replKey.currentState case final repl?) repl.stop(),
+        if (widget.flushTheme case final flush?) flush(),
+        _fontSave,
+      ]);
+      await StudioPreferences.flush();
+      await _windowChannel.invokeMethod<void>('close');
     } finally {
       _closingApplication = false;
     }
   }
 
-  void _changed() {
-    if (mounted) {
-      setState(() {});
-    }
+  void _documentChanged(EditorDocument document) {
+    if (!mounted) return;
+    setState(() {
+      if (_checkedDocument != null) {
+        _diagnostics = [];
+        _checked = false;
+        _checkedDocument = null;
+      }
+    });
   }
 
   void _message(String message) {
@@ -481,6 +552,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
     setState(() {
       _messages.add(message);
+      if (_messages.length > 100) _messages.removeAt(0);
     });
   }
 
@@ -540,6 +612,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _openWorkspace() async {
+    if (_restoringSession) return;
     try {
       final path = await NativeDialogService.selectWorkspace(
         directory: _workspace,
@@ -569,6 +642,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _openFilePrompt() async {
+    if (_restoringSession) return;
     try {
       final files = await NativeDialogService.selectFiles(
         directory: _active == null
@@ -586,53 +660,62 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     }
   }
 
-  Future<void> _openFile(String path) async {
+  Future<EditorDocument?> _openFile(
+    String path, {
+    bool Function()? activate,
+  }) async {
     try {
-      final file = File(path);
+      final file = File(await File(path).resolveSymbolicLinks());
+      if (!mounted || !(activate?.call() ?? true)) return null;
 
-      if (!await file.exists()) {
-        throw StateError('File does not exist: $path');
-      }
+      if (!_documents.any((document) => document.path == file.path)) {
+        final artifact = file.path.toLowerCase().endsWith('.fxb');
+        final length = await file.length();
+        if (!artifact && length > 5 * 1024 * 1024) {
+          throw StateError(
+            'Files larger than 5 MB are not supported by this editor.',
+          );
+        }
+        final content = artifact && length > 65536
+            ? 'Bytecode artifact ($length bytes). Use Inspect to view its instructions.'
+            : await file.readAsString();
+        if (!mounted || !(activate?.call() ?? true)) return null;
 
-      final canonical = await file.resolveSymbolicLinks();
-
-      if (!mounted) return;
-
-      for (final document in _documents) {
-        if (document.path == canonical) {
-          setState(() {
-            _active = document;
+        // Recheck after I/O because another request may have opened this file.
+        if (!_documents.any((document) => document.path == file.path)) {
+          final document = EditorDocument(path: file.path, content: content);
+          var lastText = content;
+          document.controller.addListener(() {
+            final current = document.controller.text;
+            if (current != lastText) {
+              final previous = lastText;
+              lastText = current;
+              _debugWorkspace.debugger.relocateBreakpoints(
+                document.path,
+                previous,
+                current,
+              );
+              _documentChanged(document);
+            } else if (mounted && _active == document) {
+              setState(() {});
+            }
           });
-
-          _scheduleSessionSave();
-
-          return;
+          _documents.add(document);
         }
       }
 
-      if (await file.length() > 5 * 1024 * 1024) {
-        throw StateError(
-          'Files larger than 5 MB are not supported by this editor.',
-        );
-      }
-
-      final content = await file.readAsString();
-
-      if (!mounted) return;
-
-      final document = EditorDocument(path: canonical, content: content);
-
-      document.controller.addListener(_changed);
-
-      setState(() {
-        _documents.add(document);
-        _active = document;
-      });
-
-      _scheduleSessionSave();
+      final document = _documents.firstWhere((item) => item.path == file.path);
+      _activate(document);
+      return document;
     } catch (error) {
       _error(error);
+      return null;
     }
+  }
+
+  void _activate(EditorDocument document) {
+    setState(() => _active = document);
+    _scheduleSessionSave();
   }
 
   Future<void> _newFile([String? directory]) async {
@@ -650,11 +733,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
       final file = File(path);
 
-      if (await file.exists()) {
-        throw StateError('A file already exists at this location.');
-      }
-
-      await file.writeAsString('Flexx {\n\n}\n');
+      await const AtomicFileService().write(file.path, 'Flexx {\n\n}\n');
 
       if (!mounted) return;
 
@@ -715,7 +794,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   Future<void> _saveActive() async {
     final document = _active;
 
-    if (document != null) {
+    if (_canSave && document != null && !document.isArtifact) {
       await _saveDocument(document);
     }
   }
@@ -723,10 +802,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   Future<void> _saveAs() async {
     final document = _active;
 
-    if (document == null ||
-        document.isSaving ||
-        _executing ||
-        _debugSource != null) {
+    if (!_canSave || document == null || document.isArtifact) {
       return;
     }
 
@@ -740,7 +816,11 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
         return;
       }
 
+      if (!_canSave) return;
       final target = File(destination);
+      if (target.path.toLowerCase().endsWith('.fxb')) {
+        throw StateError('Use Build As to create a bytecode artifact.');
+      }
 
       final canonical = await target.exists()
           ? await target.resolveSymbolicLinks()
@@ -782,6 +862,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _saveAll() async {
+    if (!_canSave) return;
     for (final document in List.of(_documents)) {
       if (document.isDirty) {
         if (!await _saveDocument(document)) return;
@@ -790,7 +871,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _closeDocument(EditorDocument document) async {
-    if (document.isSaving || _executing || _debugSource != null) {
+    if (document.isSaving || !_canCloseTabs) {
       return;
     }
 
@@ -831,7 +912,12 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
       }
     }
 
-    if (!mounted || !_documents.contains(document)) return;
+    if (!mounted ||
+        !_canCloseTabs ||
+        document.isSaving ||
+        !_documents.contains(document)) {
+      return;
+    }
 
     final index = _documents.indexOf(document);
 
@@ -846,8 +932,6 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     });
 
     _scheduleSessionSave();
-
-    document.controller.removeListener(_changed);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       document.dispose();
@@ -864,239 +948,290 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
   bool get _canCompile => _debugSource == null && _canCompileWithoutDebugger;
 
-  bool get _canCompileWithoutDebugger {
-    final document = _active;
+  bool get _canCompileWithoutDebugger =>
+      !_executing &&
+      !_closingApplication &&
+      !_restoringSession &&
+      !_documents.any((document) => document.isSaving) &&
+      ((_active?.isSource ?? false) || (_active?.isArtifact ?? false));
 
-    return !_executing &&
-        document != null &&
-        (document.name.endsWith('.flexx') || document.name.endsWith('.fxb'));
-  }
+  static const _outputLimit = 500000;
 
   void _appendOutput(String text) {
     if (!mounted) return;
+    _pendingOutput += text;
+    if (_pendingOutput.length > _outputLimit) {
+      _pendingOutput = _pendingOutput.substring(
+        _pendingOutput.length - _outputLimit,
+      );
+    }
+    _outputTimer ??= Timer(const Duration(milliseconds: 32), _flushOutput);
+  }
 
+  void _flushOutput() {
+    _outputTimer?.cancel();
+    _outputTimer = null;
+    if (!mounted || _pendingOutput.isEmpty) return;
     setState(() {
-      _output += text;
-
-      // Bound the retained process output.
-      if (_output.length > 500000) {
-        _output = _output.substring(_output.length - 500000);
+      _output += _pendingOutput;
+      _pendingOutput = '';
+      if (_output.length > _outputLimit) {
+        _output = _output.substring(_output.length - _outputLimit);
       }
     });
   }
 
-  Future<bool> _saveForExecution() async {
+  Future<bool> _saveForExecution(EditorDocument entry) async {
     for (final document in List.of(_documents)) {
       if (document.isDirty) {
-        if (!await _saveDocument(document) || document.isDirty) {
-          return false;
-        }
+        if (!await _saveDocument(document) || document.isDirty) return false;
+      } else if (identical(document, entry)) {
+        await document.verifyDiskContent();
+      }
+      if (!mounted ||
+          _operation == _Operation.stopping ||
+          _closingApplication) {
+        return false;
       }
     }
-
     return true;
   }
 
-  Future<void> _compilerOperation(String command, {String? outputPath}) async {
-    if (!_canCompile) return;
+  Future<bool> _confirmBuildDestination(String path) async {
+    final type = await FileSystemEntity.type(path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return true;
+    if (type != FileSystemEntityType.file) {
+      throw FileSystemException(
+        'Artifact destination must be a regular file.',
+        path,
+      );
+    }
+    if (!mounted || _operation == _Operation.stopping) return false;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Replace compiled artifact?'),
+            content: Text(path),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Replace'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
 
-    final document = _active!;
+  Future<void> _compilerOperation(
+    String command, {
+    bool chooseDestination = false,
+    EditorDocument? entry,
+  }) async {
+    if (!_canCompile || (command == 'build' && !_canBuild)) return;
+
+    final document = entry ?? _active!;
+    final workspace = _workspace;
+    final directory = File(document.path).parent.path;
 
     setState(() {
-      _executing = true;
+      _operation = _Operation.preparing;
       _acceptingInput = false;
       _showPanel = true;
       _panelIndex = 1;
-      _operationStatus = 'Preparing $command...';
+      _operationStatus = 'Preparing $command…';
       _output = '';
+      _pendingOutput = '';
+      if (command == 'check') {
+        _diagnosticSource = null;
+        _diagnostics = [];
+        _checked = false;
+        _checkedDocument = null;
+      }
+      if (command == 'inspect') {
+        _inspectionPath = null;
+        _bytecode = '';
+      }
     });
 
     try {
-      if (!await _saveForExecution() || !mounted) {
-        return;
-      }
-
-      final directory = File(document.path).parent.path;
-
-      final isArtifact = document.path.endsWith('.fxb');
-
-      if (command == 'build' && isArtifact) {
-        throw StateError('Build requires a Flexx source file.');
-      }
-
-      if (command != 'inspect') {
-        final diagnosticBuffer = StringBuffer();
-        final diagnosticErrors = StringBuffer();
-
-        final checkStatus = await _compilerSession.execute(
-          arguments: ['check', document.path, '--json'],
-          workingDirectory: directory,
-          onOutput: diagnosticBuffer.write,
-          onError: diagnosticErrors.write,
-        );
-
-        if (!mounted) return;
-
-        if (_compilerSession.wasStopped) {
-          setState(() {
-            _operationStatus = 'Stopped';
-          });
-
-          return;
-        }
-
-        final diagnostics = CompilerDiagnostic.parse(
-          diagnosticBuffer.toString(),
-        );
-
-        setState(() {
-          _diagnostics = diagnostics;
-          _checked = checkStatus == 0;
-        });
-
-        if (checkStatus != 0) {
-          setState(() {
-            _panelIndex = 2;
-            _operationStatus = 'Validation failed';
-          });
-
-          _appendOutput(
-            'Compiler validation failed.\n'
-            '${diagnosticErrors.toString()}',
-          );
-
-          return;
-        }
-      }
-
-      if (command == 'check') {
-        setState(() {
-          _operationStatus = 'Validation successful';
-          _panelIndex = 2;
-        });
-
-        return;
-      }
-
-      final arguments = <String>[command, document.path];
-
+      final arguments = [command, document.path];
       if (command == 'build') {
         final outputName = document.name.replaceFirst(
-          RegExp(r'\.flexx$'),
+          RegExp(r'\.flexx$', caseSensitive: false),
           '.fxb',
         );
-
-        final destination =
-            outputPath ?? '${_workspace ?? directory}/build/$outputName';
-
-        final output = File(destination);
-
-        await output.parent.create(recursive: true);
-
-        arguments.addAll(['-o', output.absolute.path]);
+        final String destination;
+        if (chooseDestination) {
+          final chosen = await NativeDialogService.saveLocation(
+            directory: workspace ?? directory,
+            filename: outputName,
+          );
+          if (chosen == null || !mounted || _operation == _Operation.stopping) {
+            return;
+          }
+          destination = chosen.toLowerCase().endsWith('.fxb')
+              ? chosen
+              : '$chosen.fxb';
+        } else {
+          destination = '${workspace ?? directory}/build/$outputName';
+        }
+        if (!await _confirmBuildDestination(destination)) return;
+        arguments.addAll(['-o', File(destination).absolute.path]);
+      } else if (command == 'check') {
+        arguments.add('--json');
       }
 
-      if (!mounted) return;
+      if (!mounted ||
+          _operation == _Operation.stopping ||
+          _closingApplication) {
+        return;
+      }
+      if (!await _saveForExecution(document) || !mounted) return;
 
       setState(() {
-        _operationStatus = command == 'run' ? 'Running' : 'Executing $command';
-
-        _acceptingInput = command == 'run';
+        _operation = switch (command) {
+          'check' => _Operation.checking,
+          'build' => _Operation.building,
+          'run' => _Operation.running,
+          _ => _Operation.inspecting,
+        };
+        _operationStatus = switch (command) {
+          'check' => 'Checking',
+          'build' => 'Building',
+          'run' => 'Running',
+          _ => 'Inspecting',
+        };
       });
 
-      _appendOutput('\$ flexx ${arguments.join(' ')}\n\n');
+      if (command != 'check') {
+        _appendOutput('\$ flexx ${arguments.join(' ')}\n\n');
+      }
 
-      final inspection = StringBuffer();
-
+      final captured = StringBuffer();
+      const limit = 500000;
+      var truncated = false;
       final status = await _compilerSession.execute(
         arguments: arguments,
         workingDirectory: directory,
+        onStarted: command == 'run'
+            ? () {
+                if (mounted && _operation == _Operation.running) {
+                  setState(() => _acceptingInput = true);
+                }
+              }
+            : null,
         onOutput: (text) {
-          if (command == 'inspect' && inspection.length < 500000) {
-            final remaining = 500000 - inspection.length;
-
-            inspection.write(
+          if (command == 'check' || command == 'inspect') {
+            final remaining = limit - captured.length;
+            if (text.length > remaining) truncated = true;
+            captured.write(
               text.length <= remaining ? text : text.substring(0, remaining),
             );
+          } else {
+            _appendOutput(text);
           }
-
-          _appendOutput(text);
         },
         onError: _appendOutput,
+        timeout: command == 'run' ? null : const Duration(minutes: 2),
       );
 
       if (!mounted) return;
+      if (_operation == _Operation.stopping || _compilerSession.wasStopped) {
+        return;
+      }
 
-      final stopped = _compilerSession.wasStopped;
+      if (command == 'check') {
+        if (truncated) {
+          throw StateError('Compiler diagnostics exceeded the display limit.');
+        }
+        if (captured.isEmpty) {
+          throw StateError(
+            'The compiler did not return diagnostics (exit $status).',
+          );
+        }
+        final diagnostics = CompilerDiagnostic.parse(captured.toString());
+        String? fixSource;
+        final fixable = diagnostics
+            .where((item) => item.fix != null)
+            .firstOrNull;
+        if (fixable != null) {
+          try {
+            final file = File(fixable.file);
+            if (await file.length() <= 5 * 1024 * 1024) {
+              fixSource = await file.readAsString();
+            }
+          } on FileSystemException {
+            // The compiler diagnostic remains available for navigation.
+          }
+        }
+        if (!mounted || _operation == _Operation.stopping) return;
+        setState(() {
+          _diagnosticSource = fixSource;
+          _diagnostics = diagnostics;
+          _checked = status == 0;
+          _checkedDocument = document;
+          _panelIndex = 2;
+          _operationStatus = status == 0
+              ? 'Validation successful'
+              : 'Validation failed';
+        });
+        return;
+      }
 
-      _appendOutput('\n[Process exited with code $status]\n');
-
-      setState(() {
-        _operationStatus = stopped
-            ? 'Stopped'
-            : status == 0
-            ? 'Successful'
-            : 'Failed ($status)';
-
-        if (command == 'inspect' && status == 0) {
-          _bytecode = inspection.toString();
+      if (command == 'inspect' && status == 0) {
+        // Keep the view selectable without laying out a single huge paragraph.
+        setState(() {
+          _bytecode =
+              '${captured.toString()}${truncated ? "\n[Inspection truncated]" : ""}';
+          _inspectionPath = document.path;
           _panelIndex = 3;
-        }
-
-        if (command == 'build' && status == 0) {
-          _revision++;
-        }
+        });
+      }
+      if (command == 'run' || status != 0) {
+        _appendOutput('\n[Process exited with code $status]\n');
+      }
+      setState(() {
+        _operationStatus = status == 0 ? 'Successful' : 'Failed ($status)';
+        if (command == 'build' && status == 0) _revision++;
       });
     } catch (error) {
-      if (!mounted) return;
-
       _appendOutput('\nError: $error\n');
-
-      setState(() {
-        _operationStatus = 'Failed';
-      });
+      if (mounted) setState(() => _operationStatus = 'Failed');
     } finally {
       if (mounted) {
+        _flushOutput();
         setState(() {
-          _executing = false;
+          if (_operation == _Operation.stopping) {
+            _operationStatus = 'Stopped';
+          } else if (_operation == _Operation.preparing) {
+            _operationStatus = 'Cancelled';
+          }
+          _operation = _Operation.idle;
           _acceptingInput = false;
         });
       }
     }
   }
 
-  Future<void> _buildAs() async {
-    final document = _active;
-
-    if (!_canCompile || document == null || !document.name.endsWith('.flexx')) {
-      return;
-    }
-
-    try {
-      final destination = await NativeDialogService.saveLocation(
-        directory: _workspace ?? File(document.path).parent.path,
-        filename: document.name.replaceFirst(RegExp(r'\.flexx$'), '.fxb'),
-      );
-
-      if (destination == null || !mounted || !identical(document, _active)) {
-        return;
-      }
-
-      final output = destination.endsWith('.fxb')
-          ? destination
-          : '$destination.fxb';
-
-      if (output != destination && await File(output).exists()) {
-        throw StateError('The generated artifact destination already exists.');
-      }
-
-      await _compilerOperation('build', outputPath: output);
-    } catch (error) {
-      _error(error);
-    }
-  }
+  Future<void> _buildAs() =>
+      _compilerOperation('build', chooseDestination: true);
 
   Future<void> _stopExecution() async {
+    if (_debugWorkspace.active) {
+      await _debugWorkspace.stop();
+      return;
+    }
+    if (!_canStopOperation) return;
+    setState(() {
+      _operation = _Operation.stopping;
+      _operationStatus = 'Stopping…';
+      _acceptingInput = false;
+    });
     await _compilerSession.stop();
   }
 
@@ -1111,26 +1246,108 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
   Future<void> _selectDiagnostic(CompilerDiagnostic diagnostic) async {
     if (diagnostic.file.isEmpty) return;
-
-    await _openFile(diagnostic.file);
-
-    final document = _active;
-
+    final document = await _openFile(diagnostic.file);
     if (!mounted || document == null) return;
 
-    final lines = document.controller.text.split('\n');
-
-    final line = diagnostic.line.clamp(1, lines.length).toInt();
-
-    var offset = 0;
-
-    for (var index = 0; index < line - 1; index++) {
-      offset += lines[index].length + 1;
-    }
-
-    offset += (diagnostic.column - 1).clamp(0, lines[line - 1].length).toInt();
-
+    final text = document.controller.text;
+    final lineStart = DocumentSearch.lineOffset(text, diagnostic.line);
+    final newline = text.indexOf('\n', lineStart);
+    final lineEnd = newline < 0 ? text.length : newline;
+    final offset = (lineStart + diagnostic.column - 1).clamp(
+      lineStart,
+      lineEnd,
+    );
     document.controller.selection = TextSelection.collapsed(offset: offset);
+    _revealLine(document, diagnostic.line);
+  }
+
+  Future<void> _quickFix(CompilerDiagnostic diagnostic) async {
+    final entry = _checkedDocument;
+    final source = _diagnosticSource;
+    final fix = diagnostic.fix;
+    if (!_canSave || entry == null || source == null || fix == null) return;
+    final offset = fix.offsetIn(source);
+    if (offset == null) return;
+    final document = await _openFile(diagnostic.file);
+    if (!mounted || document == null || !_canEdit) return;
+
+    try {
+      await document.verifyDiskContent();
+      if (!mounted) return;
+      if (document.controller.text != source ||
+          !_diagnostics.contains(diagnostic)) {
+        _error(
+          'The source has changed. Run Check again before applying a correction.',
+        );
+        return;
+      }
+      document.controller.selection = TextSelection.collapsed(offset: offset);
+      _revealLine(document, fix.line);
+      final start = DocumentSearch.lineOffset(source, fix.line);
+      final newline = source.indexOf('\n', offset);
+      final end = newline < 0 ? source.length : newline;
+      final before = source.substring(start, end);
+      final after = before.replaceRange(
+        offset - start,
+        offset - start,
+        fix.text,
+      );
+      final apply = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Insert missing semicolon?'),
+          content: SingleChildScrollView(
+            child: SelectableText(
+              '${document.name}:${fix.line}:${fix.column}\n\nBefore\n$before\n\nAfter\n$after',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Apply and check'),
+            ),
+          ],
+        ),
+      );
+      if (apply != true || !mounted || !_canEdit || _active != document) return;
+      await document.verifyDiskContent();
+      if (!mounted ||
+          !_canEdit ||
+          _active != document ||
+          document.controller.text != source ||
+          !_diagnostics.contains(diagnostic)) {
+        return;
+      }
+      document.controller.value = TextEditingValue(
+        text: source.replaceRange(offset, offset, fix.text),
+        selection: TextSelection.collapsed(offset: offset + fix.text.length),
+      );
+      _revealLine(document, fix.line);
+      await _compilerOperation('check', entry: entry);
+    } catch (error) {
+      _error(error);
+    }
+  }
+
+  void _revealLine(EditorDocument document, int line) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _active != document ||
+          !document.scrollController.hasClients) {
+        return;
+      }
+      final controller = document.scrollController;
+      final top =
+          document.lineTop?.call(line) ?? ((line - 1) * _editorFontSize * 1.5);
+      final position = (top - 2 * _editorFontSize * 1.5)
+          .clamp(0.0, controller.position.maxScrollExtent)
+          .toDouble();
+      controller.jumpTo(position);
+    });
   }
 
   final _debugWorkspace = DebuggerWorkspace();
@@ -1144,7 +1361,14 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   void _debugWorkspaceChanged() {
     if (!mounted) return;
 
-    setState(() {});
+    setState(() {
+      if (_debugSource != null) {
+        final debugger = _debugWorkspace.debugger;
+        _operationStatus = debugger.waitingForInput
+            ? 'Debugger waiting for input'
+            : 'Debugger ${debugger.state}';
+      }
+    });
 
     final file = _debugWorkspace.executionFile;
     final line = _debugWorkspace.executionLine;
@@ -1185,10 +1409,16 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
       return;
     }
 
-    if (!File(file).existsSync()) return;
+    if (!await File(file).exists()) return;
 
     if (_active?.path != file) {
-      await _openFile(file);
+      await _openFile(
+        file,
+        activate: () =>
+            mounted &&
+            _debugWorkspace.paused &&
+            revision == _debugNavigationRevision,
+      );
     }
 
     if (!mounted ||
@@ -1220,22 +1450,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
       offset: offset.clamp(0, text.length).toInt(),
     );
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          revision != _debugNavigationRevision ||
-          _active != document ||
-          !document.scrollController.hasClients) {
-        return;
-      }
-
-      final controller = document.scrollController;
-
-      final position = ((targetLine - 3) * _editorFontSize * 1.5)
-          .clamp(0.0, controller.position.maxScrollExtent)
-          .toDouble();
-
-      controller.jumpTo(position);
-    });
+    _revealLine(document, targetLine + 1);
   }
 
   void _toggleEditorBreakpoint() {
@@ -1249,24 +1464,27 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Future<void> _startDebugging() async {
-    if (!_canCompile || _debugSource != null) return;
-
-    final document = _active;
-
-    if (document == null) return;
-
-    if (!document.name.toLowerCase().endsWith('.flexx')) {
-      _error('Open a Flexx source file to debug.');
-      return;
-    }
-
-    if (!await _saveForExecution()) return;
-
-    if (!mounted || _debugSource != null) return;
-
+    if (!_canCompile) return;
+    final document = _active!;
     setState(() {
-      _debugSource = document.path;
+      _operation = _Operation.startingDebugger;
+      _operationStatus = 'Preparing debugger…';
     });
+
+    try {
+      if (!await _saveForExecution(document) || !mounted) return;
+      setState(() => _debugSource = document.path);
+      unawaited(_debugWorkspace.debugger.start(document.path));
+    } catch (error) {
+      _error(error);
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (_operation == _Operation.stopping) _operationStatus = 'Stopped';
+          _operation = _Operation.idle;
+        });
+      }
+    }
   }
 
   Future<void> _closeDebugging() async {
@@ -1279,13 +1497,12 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
     setState(() {
       _debugSource = null;
+      _operationStatus = 'Ready';
     });
   }
 
-  bool _optimizerOpen = false;
-
   Future<void> _optimizeActive() async {
-    if (!_canCompile || _optimizerOpen) return;
+    if (!_canCompile) return;
 
     final document = _active;
 
@@ -1298,10 +1515,10 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
       return;
     }
 
-    _optimizerOpen = true;
+    setState(() => _operation = _Operation.optimizing);
 
     try {
-      if (!await _saveForExecution()) return;
+      if (!await _saveForExecution(document)) return;
 
       if (!mounted) return;
 
@@ -1316,281 +1533,367 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
           _revision++;
         });
       }
+    } catch (error) {
+      _error(error);
     } finally {
-      _optimizerOpen = false;
+      if (mounted) setState(() => _operation = _Operation.idle);
     }
   }
 
-  Widget _toolbar() {
-    final toolbarContent = SizedBox(
-      height: 55,
-      child: ColoredBox(
-        color: StudioTheme.panel(context),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              const SizedBox(width: 14),
-              Container(
-                width: 31,
-                height: 31,
-                decoration: BoxDecoration(
-                  color: StudioTheme.accent,
-                  borderRadius: BorderRadius.circular(8),
+  Widget _toolbar() => LayoutBuilder(
+    builder: (context, constraints) {
+      final compact = constraints.maxWidth < 950;
+      final toolbarContent = SizedBox(
+        height: 55,
+        child: ColoredBox(
+          color: StudioTheme.panel(context),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                const SizedBox(width: 14),
+                Container(
+                  width: 31,
+                  height: 31,
+                  decoration: BoxDecoration(
+                    color: StudioTheme.accent,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.code, color: Colors.white, size: 20),
                 ),
-                child: const Icon(Icons.code, color: Colors.white, size: 20),
-              ),
-              const SizedBox(width: 10),
-              const Text(
-                'Flexx Studio',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-              ),
-              const SizedBox(width: 18),
-              PopupMenuButton<String>(
-                tooltip: 'File operations',
-                child: const Padding(
-                  padding: EdgeInsets.all(10),
-                  child: Text('File'),
-                ),
-                onSelected: (value) {
-                  switch (value) {
-                    case 'recent':
-                      _recentWorkspaces();
-                      break;
-                    case 'workspace':
-                      _openWorkspace();
-                      break;
-                    case 'open':
-                      _openFilePrompt();
-                      break;
-                    case 'new':
-                      _newFile();
-                      break;
-                    case 'save':
-                      _saveActive();
-                      break;
-                    case 'saveAs':
-                      _saveAs();
-                      break;
-                    case 'buildAs':
-                      _buildAs();
-                      break;
-                    case 'reveal':
-                      _revealWorkspace();
-                      break;
-                    case 'saveAll':
-                      _saveAll();
-                      break;
-                    case 'close':
-                      _closeActive();
-                      break;
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(
-                    value: 'recent',
-                    child: Text('Recent workspaces'),
+                const SizedBox(width: 10),
+                if (!compact)
+                  const Text(
+                    'Flexx Studio',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                   ),
-                  PopupMenuItem(
-                    value: 'workspace',
-                    child: Text('Open workspace   Ctrl+Shift+O'),
+                const SizedBox(width: 8),
+                PopupMenuButton<String>(
+                  tooltip: 'File operations',
+                  child: const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: Text('File'),
                   ),
-                  PopupMenuItem(
-                    value: 'open',
-                    child: Text('Open file   Ctrl+O'),
-                  ),
-                  PopupMenuItem(value: 'new', child: Text('New file   Ctrl+N')),
-                  PopupMenuDivider(),
-                  PopupMenuItem(value: 'save', child: Text('Save   Ctrl+S')),
-                  PopupMenuItem(
-                    value: 'saveAs',
-                    child: Text('Save As   Ctrl+Alt+S'),
-                  ),
-                  PopupMenuItem(
-                    value: 'buildAs',
-                    child: Text('Build As   Shift+F7'),
-                  ),
-                  PopupMenuItem(
-                    value: 'reveal',
-                    child: Text('Reveal in file manager'),
-                  ),
-                  PopupMenuItem(
-                    value: 'saveAll',
-                    child: Text('Save all   Ctrl+Shift+S'),
-                  ),
-                  PopupMenuItem(
-                    value: 'close',
-                    child: Text('Close tab   Ctrl+W'),
-                  ),
-                ],
-              ),
-              PopupMenuButton<String>(
-                tooltip: 'Editor operations',
-                child: const Padding(
-                  padding: EdgeInsets.all(10),
-                  child: Text('Edit'),
-                ),
-                onSelected: (value) {
-                  switch (value) {
-                    case 'find':
-                      _search();
-                      break;
-                    case 'replace':
-                      _search(replaceMode: true);
-                      break;
-                    case 'line':
-                      _goToLine();
-                      break;
-                    case 'completion':
-                      _autocomplete();
-                      break;
-                    case 'zoomIn':
-                      _changeFontSize(_editorFontSize + 1);
-                      break;
-                    case 'zoomOut':
-                      _changeFontSize(_editorFontSize - 1);
-                      break;
-                    case 'settings':
-                      _settings();
-                      break;
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'find', child: Text('Find   Ctrl+F')),
-                  PopupMenuItem(
-                    value: 'replace',
-                    child: Text('Replace   Ctrl+H'),
-                  ),
-                  PopupMenuItem(
-                    value: 'line',
-                    child: Text('Go to line   Ctrl+G'),
-                  ),
-                  PopupMenuItem(
-                    value: 'completion',
-                    child: Text('Suggestions   Ctrl+Space'),
-                  ),
-                  PopupMenuDivider(),
-                  PopupMenuItem(
-                    value: 'zoomIn',
-                    child: Text('Increase editor font'),
-                  ),
-                  PopupMenuItem(
-                    value: 'zoomOut',
-                    child: Text('Decrease editor font'),
-                  ),
-                  PopupMenuItem(
-                    value: 'settings',
-                    child: Text('Studio settings'),
-                  ),
-                ],
-              ),
-              PopupMenuButton<String>(
-                tooltip: 'View options',
-                child: const Padding(
-                  padding: EdgeInsets.all(10),
-                  child: Text('View'),
-                ),
-                onSelected: (value) {
-                  setState(() {
-                    if (value == 'explorer') {
-                      _showExplorer = !_showExplorer;
-                    } else {
-                      _showPanel = !_showPanel;
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'recent':
+                        _recentWorkspaces();
+                        break;
+                      case 'workspace':
+                        _openWorkspace();
+                        break;
+                      case 'open':
+                        _openFilePrompt();
+                        break;
+                      case 'detach':
+                        setState(() {
+                          _workspace = null;
+                          _revision++;
+                        });
+                        _scheduleSessionSave();
+                        break;
+                      case 'new':
+                        _newFile();
+                        break;
+                      case 'save':
+                        _saveActive();
+                        break;
+                      case 'saveAs':
+                        _saveAs();
+                        break;
+                      case 'buildAs':
+                        _buildAs();
+                        break;
+                      case 'reveal':
+                        _revealWorkspace();
+                        break;
+                      case 'saveAll':
+                        _saveAll();
+                        break;
+                      case 'close':
+                        _closeActive();
+                        break;
                     }
-                  });
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(
-                    value: 'explorer',
-                    child: Text('Toggle explorer'),
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'recent',
+                      child: Text('Recent workspaces'),
+                    ),
+                    PopupMenuItem(
+                      value: 'workspace',
+                      enabled: !_restoringSession,
+                      child: const Text('Open workspace   Ctrl+Shift+O'),
+                    ),
+                    PopupMenuItem(
+                      value: 'open',
+                      child: Text('Open file   Ctrl+O'),
+                    ),
+                    PopupMenuItem(
+                      value: 'new',
+                      child: Text('New file   Ctrl+N'),
+                    ),
+                    PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'save',
+                      enabled:
+                          _canSave && _active != null && !_active!.isArtifact,
+                      child: const Text('Save   Ctrl+S'),
+                    ),
+                    PopupMenuItem(
+                      value: 'saveAs',
+                      enabled:
+                          _canSave && _active != null && !_active!.isArtifact,
+                      child: Text('Save As   Ctrl+Alt+S'),
+                    ),
+                    PopupMenuItem(
+                      value: 'buildAs',
+                      enabled: _canBuild,
+                      child: Text('Build As   Shift+F7'),
+                    ),
+                    PopupMenuItem(
+                      value: 'reveal',
+                      enabled: _workspace != null || _active != null,
+                      child: Text('Reveal in file manager'),
+                    ),
+                    PopupMenuItem(
+                      value: 'saveAll',
+                      enabled:
+                          _canSave &&
+                          _documents.any((document) => document.isDirty),
+                      child: Text('Save all   Ctrl+Shift+S'),
+                    ),
+                    PopupMenuItem(
+                      value: 'close',
+                      enabled: _canCloseTabs && _active != null,
+                      child: const Text('Close tab   Ctrl+W'),
+                    ),
+                    PopupMenuItem(
+                      value: 'detach',
+                      enabled: _workspace != null && !_restoringSession,
+                      child: const Text('Close workspace folder'),
+                    ),
+                  ],
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Editor operations',
+                  child: const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: Text('Edit'),
                   ),
-                  PopupMenuItem(
-                    value: 'panel',
-                    child: Text('Toggle bottom panel'),
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'find':
+                        _search();
+                        break;
+                      case 'replace':
+                        _search(replaceMode: true);
+                        break;
+                      case 'line':
+                        _goToLine();
+                        break;
+                      case 'completion':
+                        _autocomplete();
+                        break;
+                      case 'zoomIn':
+                        _changeFontSize(_editorFontSize + 1);
+                        break;
+                      case 'zoomOut':
+                        _changeFontSize(_editorFontSize - 1);
+                        break;
+                      case 'settings':
+                        _settings();
+                        break;
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'find',
+                      enabled: _active != null,
+                      child: Text('Find   Ctrl+F'),
+                    ),
+                    PopupMenuItem(
+                      value: 'replace',
+                      enabled: _canEdit,
+                      child: Text('Replace   Ctrl+H'),
+                    ),
+                    PopupMenuItem(
+                      value: 'line',
+                      enabled: _active != null,
+                      child: Text('Go to line   Ctrl+G'),
+                    ),
+                    PopupMenuItem(
+                      value: 'completion',
+                      enabled: _canEdit && (_active?.isSource ?? false),
+                      child: Text('Suggestions   Ctrl+Space'),
+                    ),
+                    PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'zoomIn',
+                      child: Text('Increase editor font'),
+                    ),
+                    PopupMenuItem(
+                      value: 'zoomOut',
+                      child: Text('Decrease editor font'),
+                    ),
+                    PopupMenuItem(
+                      value: 'settings',
+                      child: Text('Studio settings'),
+                    ),
+                  ],
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'View options',
+                  child: const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: Text('View'),
                   ),
-                ],
-              ),
-              const SizedBox(width: 12),
-              const VerticalDivider(indent: 12, endIndent: 12),
-              IconButton(
-                tooltip: 'Save file',
-                onPressed: _active == null ? null : _saveActive,
-                icon: const Icon(Icons.save_outlined, size: 19),
-              ),
-              const SizedBox(width: 10),
-              TextButton.icon(
-                onPressed: _canCompile ? () => _compilerOperation('run') : null,
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Run'),
-              ),
+                  onSelected: (value) {
+                    setState(() {
+                      if (value == 'explorer') {
+                        _showExplorer = !_showExplorer;
+                      } else {
+                        _showPanel = !_showPanel;
+                      }
+                    });
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'explorer',
+                      child: Text('Toggle explorer'),
+                    ),
+                    PopupMenuItem(
+                      value: 'panel',
+                      child: Text('Toggle bottom panel'),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 4),
+                if (!compact)
+                  IconButton(
+                    tooltip: 'Save file',
+                    onPressed:
+                        _canSave && _active != null && !_active!.isArtifact
+                        ? _saveActive
+                        : null,
+                    icon: const Icon(Icons.save_outlined, size: 19),
+                  ),
+                const SizedBox(width: 2),
+                TextButton.icon(
+                  onPressed: _canCompile
+                      ? () => _compilerOperation('run')
+                      : null,
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: const Text('Run'),
+                ),
 
-              TextButton.icon(
-                onPressed: _canCompile ? _startDebugging : null,
-                icon: const Icon(Icons.bug_report_outlined, size: 19),
-                label: const Text('Debug'),
-              ),
+                if (compact)
+                  PopupMenuButton<VoidCallback>(
+                    tooltip: 'Compiler actions',
+                    icon: const Icon(Icons.more_horiz),
+                    onSelected: (action) => action(),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: _startDebugging,
+                        enabled: _canCompile,
+                        child: const Text('Debug   Ctrl+F5'),
+                      ),
+                      PopupMenuItem(
+                        value: _optimizeActive,
+                        enabled: _canCompile,
+                        child: const Text('Optimize   Ctrl+Alt+O'),
+                      ),
+                      PopupMenuItem(
+                        value: () => _compilerOperation('build'),
+                        enabled: _canBuild,
+                        child: const Text('Build   F7'),
+                      ),
+                      PopupMenuItem(
+                        value: () => _compilerOperation('check'),
+                        enabled: _canCompile,
+                        child: const Text('Check   F8'),
+                      ),
+                      PopupMenuItem(
+                        value: () => _compilerOperation('inspect'),
+                        enabled: _canCompile,
+                        child: const Text('Inspect   Shift+F9'),
+                      ),
+                    ],
+                  ),
+                if (!compact)
+                  TextButton.icon(
+                    onPressed: _canCompile ? _startDebugging : null,
+                    icon: const Icon(Icons.bug_report_outlined, size: 19),
+                    label: const Text('Debug'),
+                  ),
 
-              TextButton.icon(
-                onPressed: _canCompile ? _optimizeActive : null,
-                icon: const Icon(Icons.speed, size: 19),
-                label: const Text('Optimize'),
-              ),
+                if (!compact)
+                  TextButton.icon(
+                    onPressed: _canCompile ? _optimizeActive : null,
+                    icon: const Icon(Icons.speed, size: 19),
+                    label: const Text('Optimize'),
+                  ),
 
-              TextButton.icon(
-                onPressed: _canCompile
-                    ? () => _compilerOperation('build')
-                    : null,
-                icon: const Icon(Icons.build_outlined, size: 18),
-                label: const Text('Build'),
-              ),
-              TextButton.icon(
-                onPressed: _executing ? _stopExecution : null,
-                icon: const Icon(Icons.stop_rounded),
-                label: const Text('Stop'),
-              ),
-              TextButton.icon(
-                onPressed: _canCompile
-                    ? () => _compilerOperation('check')
-                    : null,
-                icon: const Icon(Icons.rule, size: 18),
-                label: const Text('Check'),
-              ),
-              TextButton.icon(
-                onPressed: _canCompile
-                    ? () => _compilerOperation('inspect')
-                    : null,
-                icon: const Icon(Icons.memory, size: 18),
-                label: const Text('Inspect'),
-              ),
-              const SizedBox(width: 12),
-              const VerticalDivider(indent: 12, endIndent: 12),
+                if (!compact)
+                  TextButton.icon(
+                    onPressed: _canBuild
+                        ? () => _compilerOperation('build')
+                        : null,
+                    icon: const Icon(Icons.build_outlined, size: 18),
+                    label: const Text('Build'),
+                  ),
+                TextButton.icon(
+                  onPressed: _canStopOperation || _debugWorkspace.active
+                      ? _stopExecution
+                      : null,
+                  icon: const Icon(Icons.stop_rounded),
+                  label: const Text('Stop'),
+                ),
+                if (!compact)
+                  TextButton.icon(
+                    onPressed: _canCompile
+                        ? () => _compilerOperation('check')
+                        : null,
+                    icon: const Icon(Icons.rule, size: 18),
+                    label: const Text('Check'),
+                  ),
+                if (!compact)
+                  TextButton.icon(
+                    onPressed: _canCompile
+                        ? () => _compilerOperation('inspect')
+                        : null,
+                    icon: const Icon(Icons.memory, size: 18),
+                    label: const Text('Inspect'),
+                  ),
+                const SizedBox(width: 4),
 
-              const SizedBox(width: 12),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    return Row(
-      children: [
-        Expanded(child: toolbarContent),
-        SizedBox(
-          width: 48,
-          child: IconButton(
-            tooltip: 'Switch theme',
-            onPressed: widget.onToggleTheme,
-            icon: Icon(
-              Theme.of(context).brightness == Brightness.dark
-                  ? Icons.light_mode_outlined
-                  : Icons.dark_mode_outlined,
-              size: 20,
+                const SizedBox(width: 12),
+              ],
             ),
           ),
         ),
-      ],
-    );
-  }
+      );
+
+      return Row(
+        children: [
+          Expanded(child: toolbarContent),
+          SizedBox(
+            width: 48,
+            child: IconButton(
+              tooltip: 'Switch theme',
+              onPressed: widget.onToggleTheme,
+              icon: Icon(
+                Theme.of(context).brightness == Brightness.dark
+                    ? Icons.light_mode_outlined
+                    : Icons.dark_mode_outlined,
+                size: 20,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 
   Widget _activityBar() {
     return SizedBox(
@@ -1710,7 +2013,7 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
   }
 
   Widget _bottomPanel() {
-    return ColoredBox(
+    return Material(
       color: StudioTheme.panel(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1777,17 +2080,19 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
               children: [
                 if (widget.detectCompiler)
                   StudioTerminal(
-                    key: ValueKey('terminal:$_workspace'),
+                    key: _terminalKey,
                     workspace: _workspace,
+                    visible: _showPanel && _panelIndex == 0,
                   )
                 else
                   const Center(child: Text('Terminal disabled for testing')),
                 OutputPanel(
-                  output: _output.isEmpty ? _messages.join('\\n') : _output,
+                  output: _output.isEmpty ? _messages.join('\n') : _output,
                   running: _acceptingInput,
                   onClear: () {
                     setState(() {
                       _output = '';
+                      _pendingOutput = '';
                       _messages.clear();
                     });
                   },
@@ -1795,28 +2100,53 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
                 ),
                 ProblemsPanel(
                   diagnostics: _diagnostics,
-                  checked: _checked,
+                  checked: _checked && identical(_checkedDocument, _active),
                   onSelect: _selectDiagnostic,
+                  onQuickFix: _canSave && _diagnosticSource != null
+                      ? _quickFix
+                      : null,
                 ),
-                SelectionArea(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(
-                      _bytecode.isEmpty
-                          ? 'Use Inspect to view bytecode.'
-                          : _bytecode,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
+                if (_inspectionPath == null)
+                  const Center(child: Text('Use Inspect to view bytecode.'))
+                else
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Tooltip(
+                        message: _inspectionPath!,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            'Inspection of $_inspectionPath',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ),
-                    ),
+                      Expanded(
+                        child: SelectionArea(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(
+                              _bytecode,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
                 if (widget.detectCompiler)
                   StudioTerminal(
-                    key: ValueKey('repl:$_workspace'),
+                    key: _replKey,
                     workspace: _workspace,
-                    startupCommand: 'flexx repl',
+                    visible: _showPanel && _panelIndex == 4,
+                    repl: true,
                   )
                 else
                   const Center(child: Text('REPL disabled for testing')),
@@ -1873,32 +2203,33 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
 
     final source = _debugSource;
 
-    if (source == null) return workspace;
-
-    final debugger = DebuggerPanel(
-      key: ValueKey('debugger:$source'),
-      sourcePath: source,
-      session: _debugWorkspace.debugger,
-      embedded: true,
-      onClose: _closeDebugging,
-    );
-
     return Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 1100;
-
             return Flex(
               direction: wide ? Axis.horizontal : Axis.vertical,
               children: [
                 Expanded(flex: wide ? 5 : 2, child: workspace),
-                SizedBox(
-                  width: wide ? 1 : null,
-                  height: wide ? null : 1,
-                  child: ColoredBox(color: Theme.of(context).dividerColor),
-                ),
-                Expanded(flex: wide ? 6 : 3, child: debugger),
+                if (source != null) ...[
+                  SizedBox(
+                    width: wide ? 1 : null,
+                    height: wide ? null : 1,
+                    child: ColoredBox(color: Theme.of(context).dividerColor),
+                  ),
+                  Expanded(
+                    flex: wide ? 6 : 3,
+                    child: DebuggerPanel(
+                      key: ValueKey('debugger:$source'),
+                      sourcePath: source,
+                      session: _debugWorkspace.debugger,
+                      autoStart: false,
+                      embedded: true,
+                      onClose: _closeDebugging,
+                    ),
+                  ),
+                ],
               ],
             );
           },
@@ -1948,8 +2279,29 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
           control: true,
           alt: true,
         ): _saveAs,
-        const SingleActivator(LogicalKeyboardKey.f5): () =>
-            _compilerOperation('run'),
+        const SingleActivator(LogicalKeyboardKey.f5): () {
+          if (_debugSource == null) {
+            _compilerOperation('run');
+          } else if (_debugWorkspace.paused) {
+            _debugWorkspace.debugger.send('continue');
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.f6): () {
+          if (_debugWorkspace.paused) {
+            _debugWorkspace.debugger.send('continue');
+          } else if (_debugWorkspace.running) {
+            _debugWorkspace.debugger.send('pause');
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.f10): () {
+          if (_debugWorkspace.paused) _debugWorkspace.debugger.send('stepOver');
+        },
+        const SingleActivator(LogicalKeyboardKey.f11): () {
+          if (_debugWorkspace.paused) _debugWorkspace.debugger.send('stepInto');
+        },
+        const SingleActivator(LogicalKeyboardKey.f11, shift: true): () {
+          if (_debugWorkspace.paused) _debugWorkspace.debugger.send('stepOut');
+        },
         const SingleActivator(LogicalKeyboardKey.f5, shift: true):
             _stopExecution,
         const SingleActivator(LogicalKeyboardKey.f7): () =>
@@ -2055,18 +2407,16 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
                                   EditorTabs(
                                     documents: _documents,
                                     active: _active,
-                                    onSelect: (document) {
-                                      setState(() {
-                                        _active = document;
-                                      });
-                                    },
-                                    onClose: _closeDocument,
+                                    onSelect: _activate,
+                                    onClose: _canCloseTabs
+                                        ? _closeDocument
+                                        : null,
                                   ),
                                 Expanded(
                                   child: _active == null
                                       ? _welcome()
                                       : CodeEditor(
-                                          readOnly: _debugSource != null,
+                                          readOnly: !_canEdit,
 
                                           key: ValueKey(_active!.path),
 
@@ -2077,21 +2427,24 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
                                                   _active!.path
                                               ? _debugWorkspace.executionLine
                                               : null,
-                                          onToggleBreakpoint: (line) {
-                                            final document = _active;
+                                          onToggleBreakpoint: !_active!.isSource
+                                              ? null
+                                              : (line) {
+                                                  final document = _active;
 
-                                            if (document == null ||
-                                                !document.name
-                                                    .toLowerCase()
-                                                    .endsWith('.flexx')) {
-                                              return;
-                                            }
+                                                  if (document == null ||
+                                                      !document.name
+                                                          .toLowerCase()
+                                                          .endsWith('.flexx')) {
+                                                    return;
+                                                  }
 
-                                            _debugWorkspace.toggleBreakpoint(
-                                              document.path,
-                                              line,
-                                            );
-                                          },
+                                                  _debugWorkspace
+                                                      .toggleBreakpoint(
+                                                        document.path,
+                                                        line,
+                                                      );
+                                                },
                                           document: _active!,
                                           fontSize: _editorFontSize,
                                           diagnostics: _diagnostics,
@@ -2117,11 +2470,16 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
                                       ),
                                     ),
                                   ),
-                                  SizedBox(
+                                ],
+                                Offstage(
+                                  offstage:
+                                      !_showPanel ||
+                                      constraints.maxHeight < 300,
+                                  child: SizedBox(
                                     height: panelHeight,
                                     child: _bottomPanel(),
                                   ),
-                                ],
+                                ),
                               ],
                             ),
                           ),
@@ -2148,13 +2506,13 @@ class _StudioShellState extends State<StudioShell> with WindowListener {
     _sessionTimer?.cancel();
 
     if (widget.detectCompiler) {
-      windowManager.removeListener(this);
+      _windowChannel.setMethodCallHandler(null);
     }
 
+    _outputTimer?.cancel();
     _compilerSession.dispose();
 
     for (final document in _documents) {
-      document.controller.removeListener(_changed);
       document.dispose();
     }
 

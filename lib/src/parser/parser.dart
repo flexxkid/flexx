@@ -747,8 +747,26 @@ class Parser {
     final previous = _current == 0 ? null : _previous();
     // Insert immediately after the completed expression, before whitespace
     // and comments. Multiline tokens have no single-line end coordinate.
+    final hasStatementBoundary = switch (_peek().type) {
+      TokenType.rightBrace ||
+      TokenType.eof ||
+      TokenType.let ||
+      TokenType.constKeyword ||
+      TokenType.fnKeyword ||
+      TokenType.print ||
+      TokenType.returnKeyword ||
+      TokenType.ifKeyword ||
+      TokenType.whileKeyword ||
+      TokenType.forKeyword ||
+      TokenType.breakKeyword ||
+      TokenType.continueKeyword ||
+      TokenType.importKeyword ||
+      TokenType.exportKeyword => true,
+      _ => false,
+    };
     final fix =
         type == TokenType.semicolon &&
+        hasStatementBoundary &&
         previous != null &&
         !previous.lexeme.contains('\n');
     throw _error(

@@ -106,7 +106,8 @@ class _OptimizationDialogState extends State<OptimizationDialog> {
   }
 
   Future<void> _buildArtifact() async {
-    if (busy || report == null) return;
+    final version = report?.inputVersion;
+    if (busy || version == null) return;
 
     setState(() {
       busy = true;
@@ -149,7 +150,11 @@ class _OptimizationDialogState extends State<OptimizationDialog> {
 
       if (!mounted) return;
 
-      final result = await service.build(widget.sourcePath, destination);
+      final result = await service.build(
+        widget.sourcePath,
+        destination,
+        inputVersion: version,
+      );
 
       final size = await File(destination).length();
 
@@ -162,9 +167,12 @@ class _OptimizationDialogState extends State<OptimizationDialog> {
       });
     } catch (exception) {
       if (!mounted) return;
-
       setState(() {
         error = exception.toString();
+        report = null;
+        artifactPath = null;
+        artifactSize = null;
+        output = '';
       });
     } finally {
       if (mounted) {
@@ -389,95 +397,104 @@ class _OptimizationDialogState extends State<OptimizationDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 920, maxHeight: 760),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.speed, color: theme.colorScheme.primary),
-              title: const Text('Flexx Bytecode Optimizer'),
-              subtitle: Text(
-                widget.sourcePath,
-                overflow: TextOverflow.ellipsis,
+    return PopScope(
+      canPop: !busy,
+      child: Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 920, maxHeight: 760),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(Icons.speed, color: theme.colorScheme.primary),
+                title: const Text('Flexx Bytecode Optimizer'),
+                subtitle: Text(
+                  widget.sourcePath,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: 'Close optimizer',
+                  onPressed: busy ? null : () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
               ),
-              trailing: IconButton(
-                tooltip: 'Close optimizer',
-                onPressed: busy ? null : () => Navigator.pop(context),
-                icon: const Icon(Icons.close),
-              ),
-            ),
-            if (busy) const LinearProgressIndicator(),
-            const Divider(height: 1),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (busy && report == null)
-                      const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Center(child: Text('Analyzing bytecode...')),
-                      ),
-                    if (error != null)
-                      Card(
-                        color: theme.colorScheme.errorContainer,
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: SelectableText(error!),
+              if (busy) const LinearProgressIndicator(),
+              const Divider(height: 1),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (busy && report == null)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(child: Text('Analyzing bytecode...')),
                         ),
-                      ),
-                    if (report != null) _reportContent(report!),
-                    _artifactContent(),
-                    if (output.isNotEmpty)
-                      ExpansionTile(
-                        title: const Text('Compiler output'),
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: SelectableText(
-                              output,
-                              style: const TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 12,
+                      if (report != null && report!.inputVersion == null)
+                        const Text(
+                          'Update the Flexx compiler to save artifacts from this preview.',
+                        ),
+                      if (error != null)
+                        Card(
+                          color: theme.colorScheme.errorContainer,
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: SelectableText(error!),
+                          ),
+                        ),
+                      if (report != null) _reportContent(report!),
+                      _artifactContent(),
+                      if (output.isNotEmpty)
+                        ExpansionTile(
+                          title: const Text('Compiler output'),
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: SelectableText(
+                                output,
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 12,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: OverflowBar(
+                  spacing: 8,
+                  overflowSpacing: 8,
+                  alignment: MainAxisAlignment.end,
+                  children: [
+                    if (busy && service.busy)
+                      TextButton(
+                        onPressed: cancelling ? null : _cancel,
+                        child: const Text('Cancel'),
                       ),
+                    TextButton.icon(
+                      onPressed: busy ? null : _analyze,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(report == null ? 'Analyze' : 'Analyze Again'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: busy || report?.inputVersion == null
+                          ? null
+                          : _buildArtifact,
+                      icon: const Icon(Icons.save_alt),
+                      label: const Text('Save Optimized Artifact'),
+                    ),
                   ],
                 ),
               ),
-            ),
-            const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: OverflowBar(
-                spacing: 8,
-                overflowSpacing: 8,
-                alignment: MainAxisAlignment.end,
-                children: [
-                  if (busy && service.busy)
-                    TextButton(
-                      onPressed: cancelling ? null : _cancel,
-                      child: const Text('Cancel'),
-                    ),
-                  TextButton.icon(
-                    onPressed: busy ? null : _analyze,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Analyze Again'),
-                  ),
-                  FilledButton.icon(
-                    onPressed: busy || report == null ? null : _buildArtifact,
-                    icon: const Icon(Icons.save_alt),
-                    label: const Text('Save Optimized Artifact'),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

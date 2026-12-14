@@ -2,6 +2,12 @@ import 'package:flutter/material.dart';
 
 class FlexxHighlighter extends TextEditingController {
   bool enabled;
+  bool readOnly = false;
+
+  @override
+  set value(TextEditingValue next) {
+    if (!readOnly || next.text == text) super.value = next;
+  }
 
   FlexxHighlighter({super.text, this.enabled = true});
 
@@ -71,6 +77,12 @@ class FlexxHighlighter extends TextEditingController {
     'repeat',
   };
 
+  static final _identifier = RegExp(r'^[A-Za-z_]\w*$');
+  static final _callSuffix = RegExp(r'\s*\(');
+  static final _operator = RegExp(r'^[+\-*/%=!<>&|?:]+$');
+  (String, bool)? _cachedKey;
+  List<TextSpan> _cachedSpans = const [];
+
   static final RegExp pattern = RegExp(
     r'//[^\n]*|/\*[\s\S]*?(?:\*/|$)|'
     r'"(?:\\[\s\S]|[^"\\])*(?:"|$)|'
@@ -108,7 +120,7 @@ class FlexxHighlighter extends TextEditingController {
       return dark ? const Color(0xFF80BBF9) : const Color(0xFF245EB0);
     }
 
-    if (RegExp(r'^[+\-*/%=!<>&|?:]+$').hasMatch(token)) {
+    if (_operator.hasMatch(token)) {
       return dark ? const Color(0xFFF39BC2) : const Color(0xFFAD356F);
     }
 
@@ -134,6 +146,11 @@ class FlexxHighlighter extends TextEditingController {
 
     final dark = Theme.of(context).brightness == Brightness.dark;
 
+    final key = (text, dark);
+    if (_cachedKey == key) {
+      return TextSpan(style: style, children: _cachedSpans);
+    }
+
     final spans = <TextSpan>[];
 
     var offset = 0;
@@ -145,11 +162,9 @@ class FlexxHighlighter extends TextEditingController {
 
       final token = match.group(0)!;
 
-      final remaining = text.substring(match.end);
-
       final function =
-          RegExp(r'^[A-Za-z_]\w*$').hasMatch(token) &&
-          remaining.trimLeft().startsWith('(');
+          _identifier.hasMatch(token) &&
+          _callSuffix.matchAsPrefix(text, match.end) != null;
 
       spans.add(
         TextSpan(
@@ -165,6 +180,8 @@ class FlexxHighlighter extends TextEditingController {
       spans.add(TextSpan(text: text.substring(offset)));
     }
 
+    _cachedKey = key;
+    _cachedSpans = spans;
     return TextSpan(style: style, children: spans);
   }
 }

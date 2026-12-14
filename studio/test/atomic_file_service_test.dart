@@ -37,6 +37,29 @@ void main() {
     expect(await file.readAsString(), 'updated');
   });
 
+  test('serializes competing saves and rejects the stale baseline', () async {
+    final file = await File('${workspace.path}/main.flexx')
+        .writeAsString('original');
+    final outcomes = await Future.wait([
+      for (final content in ['first', 'second'])
+        service
+            .write(file.path, content, expectedContent: 'original')
+            .then<Object?>((_) => null, onError: (Object error) => error),
+    ]);
+    expect(outcomes.whereType<FileConflictException>(), hasLength(1));
+    expect(await file.readAsString(), anyOf('first', 'second'));
+  });
+
+  test('protects an existing document when creating a new file', () async {
+    final file = await File('${workspace.path}/main.flexx')
+        .writeAsString('original');
+    await expectLater(
+      service.write(file.path, 'new'),
+      throwsA(isA<FileConflictException>()),
+    );
+    expect(await file.readAsString(), 'original');
+  });
+
   test('preserves Unicode source content', () async {
     final path = '${workspace.path}/unicode.flexx';
 

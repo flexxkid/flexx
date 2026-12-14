@@ -15,13 +15,38 @@ class FileConflictException implements Exception {
 class AtomicFileService {
   const AtomicFileService();
 
+  static final _pending = <String, Future<void>>{};
+
   Future<void> write(
     String path,
     String content, {
     String? expectedContent,
   }) async {
-    final destination = File(path).absolute;
+    final file = File(path).absolute;
+    final canonicalParent = await file.parent.resolveSymbolicLinks();
+    final destination = File('$canonicalParent/${file.uri.pathSegments.last}');
+    final previous = _pending[destination.path];
+    final queue = previous ?? Future<void>.value();
+    final write = queue.then(
+      (_) => _write(destination, content, expectedContent),
+      onError: (Object _, StackTrace _) =>
+          _write(destination, content, expectedContent),
+    );
+    _pending[destination.path] = write;
+    try {
+      await write;
+    } finally {
+      if (identical(_pending[destination.path], write)) {
+        _pending.remove(destination.path);
+      }
+    }
+  }
 
+  Future<void> _write(
+    File destination,
+    String content,
+    String? expectedContent,
+  ) async {
     final type = await FileSystemEntity.type(
       destination.path,
       followLinks: false,
@@ -33,6 +58,10 @@ class AtomicFileService {
         'Destination is not a regular file.',
         destination.path,
       );
+    }
+
+    if (type == FileSystemEntityType.file && expectedContent == null) {
+      throw FileConflictException(destination.path);
     }
 
     final parent = destination.parent;
@@ -50,27 +79,6 @@ class AtomicFileService {
       final temporary = File('${temporaryDirectory.path}/document');
 
       await temporary.writeAsBytes(utf8.encode(content), flush: true);
-
-      final currentType = await FileSystemEntity.type(
-        destination.path,
-        followLinks: false,
-      );
-
-      if (currentType != type) {
-        throw FileConflictException(destination.path);
-      }
-
-      if (expectedContent != null) {
-        if (!await destination.exists()) {
-          throw FileConflictException(destination.path);
-        }
-
-        final current = await destination.readAsString();
-
-        if (current != expectedContent) {
-          throw FileConflictException(destination.path);
-        }
-      }
 
       // Preserve ordinary Unix permission bits when replacing
       // an existing document.
@@ -91,6 +99,27 @@ class AtomicFileService {
             'Unable to preserve document permissions.',
             destination.path,
           );
+        }
+      }
+
+      final currentType = await FileSystemEntity.type(
+        destination.path,
+        followLinks: false,
+      );
+
+      if (currentType != type) {
+        throw FileConflictException(destination.path);
+      }
+
+      if (expectedContent != null) {
+        if (!await destination.exists()) {
+          throw FileConflictException(destination.path);
+        }
+
+        final current = await destination.readAsString();
+
+        if (current != expectedContent) {
+          throw FileConflictException(destination.path);
         }
       }
 

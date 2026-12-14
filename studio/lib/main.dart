@@ -1,16 +1,12 @@
-import 'package:window_manager/legacy.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+
+import 'core/settings/studio_preferences.dart';
 
 import 'core/theme/studio_theme.dart';
 import 'features/shell/studio_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  await windowManager.ensureInitialized();
-
-  await windowManager.setPreventClose(true);
 
   runApp(const FlexxStudio());
 }
@@ -27,7 +23,7 @@ class FlexxStudio extends StatefulWidget {
 class _FlexxStudioState extends State<FlexxStudio> {
   ThemeMode _themeMode = ThemeMode.dark;
 
-  late final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
+  final _preferences = StudioPreferences();
 
   @override
   void initState() {
@@ -38,11 +34,15 @@ class _FlexxStudioState extends State<FlexxStudio> {
     }
   }
 
-  Future<void> _restoreTheme() async {
-    try {
-      final value = await _preferences.getString('studio.theme');
+  int _themeRevision = 0;
+  Future<void> _pendingThemeSave = Future.value();
 
-      if (!mounted) return;
+  Future<void> _restoreTheme() async {
+    final revision = _themeRevision;
+    try {
+      final value = await _preferences.theme();
+
+      if (!mounted || revision != _themeRevision) return;
 
       setState(() {
         _themeMode = value == 'light' ? ThemeMode.light : ThemeMode.dark;
@@ -53,6 +53,7 @@ class _FlexxStudioState extends State<FlexxStudio> {
   }
 
   void _toggleTheme() {
+    _themeRevision++;
     setState(() {
       _themeMode = _themeMode == ThemeMode.dark
           ? ThemeMode.light
@@ -60,16 +61,14 @@ class _FlexxStudioState extends State<FlexxStudio> {
     });
 
     if (widget.detectCompiler) {
-      _persistTheme();
+      final mode = _themeMode;
+      _pendingThemeSave = _pendingThemeSave.then((_) => _persistTheme(mode));
     }
   }
 
-  Future<void> _persistTheme() async {
+  Future<void> _persistTheme(ThemeMode mode) async {
     try {
-      await _preferences.setString(
-        'studio.theme',
-        _themeMode == ThemeMode.light ? 'light' : 'dark',
-      );
+      await _preferences.setTheme(mode == ThemeMode.light ? 'light' : 'dark');
     } catch (error) {
       debugPrint('Unable to save theme: $error');
     }
@@ -86,6 +85,7 @@ class _FlexxStudioState extends State<FlexxStudio> {
       home: StudioShell(
         onToggleTheme: _toggleTheme,
         detectCompiler: widget.detectCompiler,
+        flushTheme: () => _pendingThemeSave,
       ),
     );
   }

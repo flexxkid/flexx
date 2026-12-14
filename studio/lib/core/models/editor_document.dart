@@ -10,6 +10,7 @@ class EditorDocument {
   final FlexxHighlighter controller;
   final ScrollController scrollController = ScrollController();
 
+  double Function(int)? lineTop;
   String _savedContent;
   bool _saving = false;
 
@@ -20,11 +21,23 @@ class EditorDocument {
   EditorDocument({required this.path, required String content})
     : controller = FlexxHighlighter(
         text: content,
-        enabled: path.endsWith('.flexx'),
+        enabled: path.toLowerCase().endsWith('.flexx'),
       ),
       _savedContent = content;
 
   String get name => File(path).uri.pathSegments.last;
+
+  bool get isSource => path.toLowerCase().endsWith('.flexx');
+  bool get isArtifact => path.toLowerCase().endsWith('.fxb');
+
+  Future<void> verifyDiskContent() async {
+    final file = File(path);
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+            FileSystemEntityType.file ||
+        (!isArtifact && await file.readAsString() != _savedContent)) {
+      throw FileConflictException(path);
+    }
+  }
 
   bool get isDirty => controller.text != _savedContent;
 
@@ -93,7 +106,7 @@ class EditorDocument {
 
       path = await file.resolveSymbolicLinks();
 
-      controller.enabled = path.endsWith('.flexx');
+      controller.enabled = isSource;
 
       _savedContent = content;
     } finally {

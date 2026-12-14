@@ -8,6 +8,7 @@ class OptimizationReport {
   final int foldedExpressions;
   final int removedInstructions;
   final int passes;
+  final String? inputVersion;
 
   const OptimizationReport({
     required this.originalInstructions,
@@ -17,6 +18,7 @@ class OptimizationReport {
     required this.foldedExpressions,
     required this.removedInstructions,
     required this.passes,
+    this.inputVersion,
   });
 
   int get instructionsSaved => originalInstructions - optimizedInstructions;
@@ -55,6 +57,7 @@ class OptimizationReport {
       foldedExpressions: read('foldedExpressions'),
       removedInstructions: read('removedInstructions'),
       passes: read('passes'),
+      inputVersion: decoded['inputVersion'] as String?,
     );
   }
 }

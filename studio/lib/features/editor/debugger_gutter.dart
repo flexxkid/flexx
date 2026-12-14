@@ -13,14 +13,18 @@ class DebuggerGutter extends StatelessWidget {
   final Set<int> breakpoints;
   final Set<int> errorLines;
 
-  final ValueChanged<int> onToggleBreakpoint;
+  final ValueChanged<int>? onToggleBreakpoint;
+  final double Function(int)? lineTop;
+  final double? visualLineHeight;
 
   const DebuggerGutter({
     super.key,
     required this.lineCount,
     required this.currentLine,
     required this.scrollController,
-    required this.onToggleBreakpoint,
+    this.onToggleBreakpoint,
+    this.lineTop,
+    this.visualLineHeight,
     this.executionLine,
     this.breakpoints = const <int>{},
     this.errorLines = const <int>{},
@@ -32,7 +36,22 @@ class DebuggerGutter extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    final lineHeight = fontSize * 1.5;
+    final lineHeight = visualLineHeight ?? fontSize * 1.5;
+    double top(int index) =>
+        topPadding + (lineTop?.call(index + 1) ?? index * lineHeight);
+    int firstAtOrAfter(double position) {
+      var low = 0;
+      var high = lineCount;
+      while (low < high) {
+        final middle = (low + high) ~/ 2;
+        if (top(middle) < position) {
+          low = middle + 1;
+        } else {
+          high = middle;
+        }
+      }
+      return low;
+    }
 
     return SizedBox(
       width: 76,
@@ -45,27 +64,23 @@ class DebuggerGutter extends StatelessWidget {
                   ? scrollController.offset
                   : 0.0;
 
-              final firstLine = ((offset - topPadding) / lineHeight)
-                  .floor()
-                  .clamp(0, lineCount)
-                  .toInt();
-
-              final visibleCount =
-                  (constraints.maxHeight / lineHeight).ceil() + 2;
-
-              final lastLine = (firstLine + visibleCount)
-                  .clamp(0, lineCount)
-                  .toInt();
+              final firstLine = (firstAtOrAfter(offset) - 1).clamp(
+                0,
+                lineCount,
+              );
+              final lastLine = firstAtOrAfter(offset + constraints.maxHeight);
 
               return ClipRect(
                 child: Stack(
                   children: [
                     for (var index = firstLine; index < lastLine; index++)
                       Positioned(
-                        top: topPadding + index * lineHeight - offset,
+                        top: top(index) - offset,
                         left: 0,
                         right: 0,
-                        height: lineHeight,
+                        height: index + 1 == lineCount
+                            ? lineHeight
+                            : top(index + 1) - top(index),
                         child: _line(theme, index + 1),
                       ),
                   ],
@@ -100,32 +115,34 @@ class DebuggerGutter extends StatelessWidget {
           ? Colors.amber.withValues(alpha: 0.13)
           : Colors.transparent,
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Tooltip(
-            message: marked
-                ? 'Remove breakpoint at line $line'
-                : 'Add breakpoint at line $line',
-            child: InkWell(
-              onTap: () => onToggleBreakpoint(line),
-              child: SizedBox(
-                width: 25,
-                height: double.infinity,
-                child: Icon(
-                  executing
-                      ? Icons.arrow_right
-                      : marked
-                      ? Icons.circle
-                      : Icons.circle_outlined,
-                  size: executing ? 21 : 12,
-                  color: executing
-                      ? Colors.amber
-                      : marked
-                      ? Colors.redAccent
-                      : theme.colorScheme.onSurface.withValues(alpha: 0.14),
+          if (onToggleBreakpoint != null)
+            Tooltip(
+              message: marked
+                  ? 'Remove breakpoint at line $line'
+                  : 'Add breakpoint at line $line',
+              child: InkWell(
+                onTap: () => onToggleBreakpoint!(line),
+                child: SizedBox(
+                  width: 25,
+                  height: visualLineHeight ?? fontSize * 1.5,
+                  child: Icon(
+                    executing
+                        ? Icons.arrow_right
+                        : marked
+                        ? Icons.circle
+                        : Icons.circle_outlined,
+                    size: executing ? 21 : 12,
+                    color: executing
+                        ? Colors.amber
+                        : marked
+                        ? Colors.redAccent
+                        : theme.colorScheme.onSurface.withValues(alpha: 0.14),
+                  ),
                 ),
               ),
             ),
-          ),
           Expanded(
             child: Padding(
               padding: const EdgeInsets.only(right: 8),

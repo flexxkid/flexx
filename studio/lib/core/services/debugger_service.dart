@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+
+import '../settings/studio_preferences.dart';
 
 import 'compiler_service.dart';
 
@@ -12,9 +13,7 @@ class StudioDebugger extends ChangeNotifier {
 
   final bool persistBreakpoints;
 
-  late final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
-
-  static const _breakpointKey = 'studio.debugger.breakpoints';
+  final _preferences = StudioPreferences();
 
   Future<void> _pendingSave = Future<void>.value();
 
@@ -26,7 +25,7 @@ class StudioDebugger extends ChangeNotifier {
     }
 
     try {
-      final raw = await _preferences.getString(_breakpointKey);
+      final raw = await _preferences.breakpoints();
 
       if (_disposed) return;
 
@@ -85,7 +84,7 @@ class StudioDebugger extends ChangeNotifier {
 
     _pendingSave = _pendingSave.then((_) async {
       try {
-        await _preferences.setString(_breakpointKey, data);
+        await _preferences.setBreakpoints(data);
       } catch (exception) {
         if (!_disposed) {
           _append('Breakpoint persistence failed: $exception');
@@ -95,14 +94,16 @@ class StudioDebugger extends ChangeNotifier {
   }
 
   Process? _process;
+  final _sourceWatches = <StreamSubscription<FileSystemEvent>>[];
+  bool _sourceChanged = false;
 
   bool _disposed = false;
-  bool _starting = false;
   bool _stopping = false;
 
   Completer<void>? _sessionCompletion;
 
   String state = 'idle';
+  bool waitingForInput = false;
   String output = '';
   String? error;
 
@@ -110,11 +111,17 @@ class StudioDebugger extends ChangeNotifier {
 
   final Map<String, Set<int>> _breakpoints = {};
 
-  bool get active => _starting || _process != null;
+  bool get active => _sessionCompletion != null;
+  bool get canRestart => !active && !_sourceChanged;
 
   bool get paused => state == 'paused' && !_stopping;
 
-  bool get running => state == 'running' && !_stopping;
+  bool get running => state == 'running' && !_stopping && !waitingForInput;
+
+  bool get canSendInput =>
+      _process != null &&
+      !_stopping &&
+      (state == 'paused' || state == 'running');
 
   Map<String, Set<int>> get breakpoints => Map.unmodifiable({
     for (final entry in _breakpoints.entries)
@@ -141,9 +148,10 @@ class StudioDebugger extends ChangeNotifier {
     final completion = Completer<void>();
     _sessionCompletion = completion;
 
-    _starting = true;
     _stopping = false;
     state = 'starting';
+    _sourceChanged = false;
+    waitingForInput = false;
     output = '';
     error = null;
     snapshot = null;
@@ -186,7 +194,7 @@ class StudioDebugger extends ChangeNotifier {
       }
 
       _process = process;
-      _starting = false;
+      unawaited(process.stdin.done.catchError((Object _) {}));
 
       final stdoutDone = process.stdout
           .transform(const Utf8Decoder())
@@ -222,8 +230,12 @@ class StudioDebugger extends ChangeNotifier {
 
       _append(error!);
     } finally {
-      _starting = false;
+      for (final watch in _sourceWatches) {
+        await watch.cancel();
+      }
+      _sourceWatches.clear();
       _stopping = false;
+      waitingForInput = false;
 
       if (!completion.isCompleted) {
         completion.complete();
@@ -247,6 +259,25 @@ class StudioDebugger extends ChangeNotifier {
       switch (decoded['event']) {
         case 'ready':
           state = 'running';
+          final sources = decoded['sources'];
+          if (sources is List && _process != null) {
+            for (final path in sources.whereType<String>()) {
+              try {
+                _sourceWatches.add(
+                  File(path).watch().listen((_) {
+                    if (_sourceChanged || _disposed || !active) return;
+                    _sourceChanged = true;
+                    error =
+                        'Debug source changed on disk: $path. Reopen the source before restarting.';
+                    _append(error!);
+                    unawaited(stop());
+                  }, onError: (Object _) {}),
+                );
+              } on FileSystemException {
+                // Artifacts can refer to source files absent on this computer.
+              }
+            }
+          }
 
           for (final entry in _breakpoints.entries) {
             for (final line in entry.value) {
@@ -277,7 +308,9 @@ class StudioDebugger extends ChangeNotifier {
             error = decoded['message']?.toString();
 
             _append(error ?? 'Debugger command failed.');
-          } else if (decoded['state'] is String) {
+          } else if (decoded['command'] == 'input') {
+            waitingForInput = false;
+          } else if (decoded['state'] is String && !_stopping) {
             state = decoded['state'] as String;
           }
           break;
@@ -287,6 +320,7 @@ class StudioDebugger extends ChangeNotifier {
           break;
 
         case 'inputPrompt':
+          waitingForInput = decoded['waiting'] != false;
           _append('Input requested: ${decoded['text']}');
           break;
 
@@ -355,6 +389,45 @@ class StudioDebugger extends ChangeNotifier {
     _changed();
   }
 
+  void relocateBreakpoints(String path, String previous, String current) {
+    final lines = _breakpoints[path];
+    if (lines == null || lines.isEmpty || active) return;
+    final before = previous.split('\n');
+    final after = current.split('\n');
+    final delta = after.length - before.length;
+    if (delta == 0) return;
+
+    var prefix = 0;
+    while (prefix < before.length &&
+        prefix < after.length &&
+        before[prefix] == after[prefix]) {
+      prefix++;
+    }
+    var suffix = 0;
+    while (suffix < before.length - prefix &&
+        suffix < after.length - prefix &&
+        before[before.length - 1 - suffix] ==
+            after[after.length - 1 - suffix]) {
+      suffix++;
+    }
+
+    final relocated = {
+      for (final line in lines)
+        if (line <= prefix)
+          line
+        else if (line > before.length - suffix)
+          line + delta,
+    };
+    if (setEquals(lines, relocated)) return;
+    if (relocated.isEmpty) {
+      _breakpoints.remove(path);
+    } else {
+      _breakpoints[path] = relocated;
+    }
+    _persistBreakpoints();
+    _changed();
+  }
+
   void clearBreakpoints() {
     _breakpoints.clear();
 
@@ -404,6 +477,10 @@ class StudioDebugger extends ChangeNotifier {
     _disposed = true;
 
     _process?.kill(ProcessSignal.sigkill);
+    for (final watch in _sourceWatches) {
+      unawaited(watch.cancel());
+    }
+    _sourceWatches.clear();
 
     super.dispose();
   }

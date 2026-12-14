@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 import '../../core/models/editor_document.dart';
 import '../../core/theme/studio_theme.dart';
 
-class CodeEditor extends StatelessWidget {
+class CodeEditor extends StatefulWidget {
   final bool readOnly;
   final Set<int> breakpoints;
   final int? executionLine;
@@ -31,94 +31,107 @@ class CodeEditor extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final lineHeight = fontSize * 1.5;
+  State<CodeEditor> createState() => _CodeEditorState();
+}
 
-    final errorLines = diagnostics
-        .where((item) {
-          return item.file == document.path && item.severity == 'error';
-        })
-        .map((item) => item.line)
-        .toSet();
+class _CodeEditorState extends State<CodeEditor> {
+  TextPainter? _layout;
+  (String, double, TextStyle, TextScaler, TextDirection)? _layoutKey;
+  List<int> _starts = const [0];
+
+  double _lineTop(int line) {
+    final layout = _layout!;
+    final offset = _starts[(line - 1).clamp(0, _starts.length - 1)];
+    return layout.getOffsetForCaret(TextPosition(offset: offset), Rect.zero).dy;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final document = widget.document;
+    document.controller.readOnly = widget.readOnly;
+    final style = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: widget.fontSize,
+      height: 1.5,
+      color: Theme.of(context).colorScheme.onSurface,
+    );
+    final strut = StrutStyle.fromTextStyle(style, forceStrutHeight: true);
+    final errorLines = {
+      for (final diagnostic in widget.diagnostics)
+        if (diagnostic.file == document.path && diagnostic.severity == 'error')
+          diagnostic.line,
+    };
 
     return ColoredBox(
       color: StudioTheme.editor(context),
       child: LayoutBuilder(
         builder: (context, constraints) {
+          const gutterWidth = 76.0;
+          const padding = EdgeInsets.fromLTRB(14, 12, 14, 12);
+          // RenderEditable reserves room for the cursor and its margin.
+          final width =
+              (constraints.maxWidth - gutterWidth - 1 - padding.horizontal - 3)
+                  .clamp(1.0, double.infinity);
+          final text = document.controller.text;
+          final scaler = MediaQuery.textScalerOf(context);
+          final direction = Directionality.of(context);
+          final key = (text, width, style, scaler, direction);
+          if (_layoutKey != key) {
+            if (_layoutKey?.$1 != text) {
+              _starts = [
+                0,
+                for (final match in '\n'.allMatches(text)) match.end,
+              ];
+            }
+            _layout?.dispose();
+            _layout = TextPainter(
+              text: TextSpan(text: text, style: style),
+              strutStyle: strut,
+              textDirection: direction,
+              textScaler: scaler,
+            )..layout(maxWidth: width);
+            _layoutKey = key;
+          }
+          document.lineTop = _lineTop;
+
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (onToggleBreakpoint != null)
-                DebuggerGutter(
-                  lineCount: document.lineCount,
-                  currentLine: document.line,
-                  scrollController: document.scrollController,
-                  fontSize: fontSize,
-                  executionLine: executionLine,
-                  breakpoints: breakpoints,
-                  errorLines: {
-                    for (final diagnostic in diagnostics)
-                      if (diagnostic.file == document.path &&
-                          diagnostic.severity == 'error')
-                        diagnostic.line,
-                  },
-                  onToggleBreakpoint: onToggleBreakpoint!,
-                )
-              else
-                SizedBox(
-                  width: 54,
-                  child: ClipRect(
-                    child: AnimatedBuilder(
-                      animation: Listenable.merge([
-                        document.controller,
-                        document.scrollController,
-                      ]),
-                      builder: (context, child) {
-                        final offset = document.scrollController.hasClients
-                            ? document.scrollController.offset
-                            : 0.0;
-
-                        return CustomPaint(
-                          painter: _LineNumberPainter(
-                            lineCount: document.lineCount,
-                            currentLine: document.line,
-                            scrollOffset: offset,
-                            lineHeight: lineHeight,
-                            color: StudioTheme.muted(context),
-                            activeColor: StudioTheme.accent,
-                            errorLines: errorLines,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
+              DebuggerGutter(
+                lineCount: _starts.length,
+                currentLine: document.line,
+                scrollController: document.scrollController,
+                fontSize: widget.fontSize,
+                lineTop: _lineTop,
+                visualLineHeight: _layout!.preferredLineHeight,
+                executionLine: widget.executionLine,
+                breakpoints: widget.breakpoints,
+                errorLines: errorLines,
+                onToggleBreakpoint: widget.onToggleBreakpoint,
+              ),
               VerticalDivider(width: 1, color: Theme.of(context).dividerColor),
               Expanded(
                 child: CallbackShortcuts(
                   bindings: {
-                    const SingleActivator(LogicalKeyboardKey.tab): () {
-                      final controller = document.controller;
-                      final selection = controller.selection;
-
-                      if (!selection.isValid) return;
-
-                      final updated = controller.text.replaceRange(
-                        selection.start,
-                        selection.end,
-                        '    ',
-                      );
-
-                      controller.value = TextEditingValue(
-                        text: updated,
-                        selection: TextSelection.collapsed(
-                          offset: selection.start + 4,
-                        ),
-                      );
-                    },
+                    if (!widget.readOnly)
+                      const SingleActivator(LogicalKeyboardKey.tab): () {
+                        final controller = document.controller;
+                        final selection = controller.selection;
+                        if (!selection.isValid) return;
+                        controller.value = TextEditingValue(
+                          text: controller.text.replaceRange(
+                            selection.start,
+                            selection.end,
+                            '    ',
+                          ),
+                          selection: TextSelection.collapsed(
+                            offset: selection.start + 4,
+                          ),
+                        );
+                      },
                   },
                   child: TextField(
-                    readOnly: readOnly,
+                    readOnly: widget.readOnly,
                     key: ValueKey('editor:${document.path}'),
                     controller: document.controller,
                     scrollController: document.scrollController,
@@ -128,28 +141,17 @@ class CodeEditor extends StatelessWidget {
                     keyboardType: TextInputType.multiline,
                     textAlignVertical: TextAlignVertical.top,
                     inputFormatters: [
-                      if (document.name.endsWith('.flexx'))
-                        FlexxInputFormatter(),
+                      if (document.isSource) FlexxInputFormatter(),
                     ],
                     autocorrect: false,
                     enableSuggestions: false,
                     smartQuotesType: SmartQuotesType.disabled,
                     smartDashesType: SmartDashesType.disabled,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: fontSize,
-                      height: 1.5,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                    strutStyle: StrutStyle(
-                      fontFamily: 'monospace',
-                      fontSize: fontSize,
-                      height: 1.5,
-                      forceStrutHeight: true,
-                    ),
+                    style: style,
+                    strutStyle: strut,
                     decoration: const InputDecoration(
                       isCollapsed: true,
-                      contentPadding: EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      contentPadding: padding,
                       border: InputBorder.none,
                     ),
                   ),
@@ -161,90 +163,11 @@ class CodeEditor extends StatelessWidget {
       ),
     );
   }
-}
-
-class _LineNumberPainter extends CustomPainter {
-  final int lineCount;
-  final int currentLine;
-  final double scrollOffset;
-  final double lineHeight;
-  final Color color;
-  final Color activeColor;
-  final Set<int> errorLines;
-
-  const _LineNumberPainter({
-    required this.lineCount,
-    required this.currentLine,
-    required this.scrollOffset,
-    required this.lineHeight,
-    required this.color,
-    required this.activeColor,
-    required this.errorLines,
-  });
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final first = (scrollOffset / lineHeight)
-        .floor()
-        .clamp(0, lineCount)
-        .toInt();
-
-    final last = (first + size.height / lineHeight + 2)
-        .ceil()
-        .clamp(0, lineCount)
-        .toInt();
-
-    for (var index = first; index < last; index++) {
-      final number = index + 1;
-
-      if (number == currentLine) {
-        canvas.drawRect(
-          Rect.fromLTWH(
-            0,
-            12 + index * lineHeight - scrollOffset,
-            size.width,
-            lineHeight,
-          ),
-          Paint()..color = activeColor.withValues(alpha: 0.10),
-        );
-      }
-
-      final painter = TextPainter(
-        text: TextSpan(
-          text: '$number',
-          style: TextStyle(
-            fontFamily: 'monospace',
-            fontSize: 12,
-            color: errorLines.contains(number)
-                ? Colors.redAccent
-                : number == currentLine
-                ? activeColor
-                : color,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-
-      painter.paint(
-        canvas,
-        Offset(
-          size.width - painter.width - 12,
-          12 + index * lineHeight - scrollOffset,
-        ),
-      );
-
-      painter.dispose();
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _LineNumberPainter oldDelegate) {
-    return oldDelegate.errorLines != errorLines ||
-        oldDelegate.lineHeight != lineHeight ||
-        oldDelegate.lineCount != lineCount ||
-        oldDelegate.currentLine != currentLine ||
-        oldDelegate.scrollOffset != scrollOffset ||
-        oldDelegate.color != color ||
-        oldDelegate.activeColor != activeColor;
+  void dispose() {
+    widget.document.lineTop = null;
+    _layout?.dispose();
+    super.dispose();
   }
 }

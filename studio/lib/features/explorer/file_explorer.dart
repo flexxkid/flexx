@@ -34,26 +34,41 @@ class FileExplorer extends StatefulWidget {
 class _FileExplorerState extends State<FileExplorer> {
   final Set<String> _expanded = {};
 
-  Widget _directory(String path, int depth) {
-    try {
-      final entities = WorkspaceService.listDirectory(path);
+  final _listings = <String, Future<List<FileSystemEntity>>>{};
 
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [for (final entity in entities) _entry(entity, depth)],
-      );
-    } catch (error) {
-      return Padding(
-        padding: const EdgeInsets.all(12),
-        child: Text(
-          'Unable to read directory.\n$error',
-          style: TextStyle(
-            fontSize: 11,
-            color: Theme.of(context).colorScheme.error,
-          ),
-        ),
-      );
-    }
+  @override
+  void didUpdateWidget(covariant FileExplorer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision) _listings.clear();
+  }
+
+  Widget _directory(String path, int depth) {
+    return FutureBuilder(
+      future: _listings.putIfAbsent(
+        path,
+        () => WorkspaceService.readDirectory(path),
+      ),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              'Unable to read directory.\n${snapshot.error}',
+              style: TextStyle(
+                fontSize: 11,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+          );
+        }
+        final entities = snapshot.data;
+        if (entities == null) return const LinearProgressIndicator();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (final entity in entities) _entry(entity, depth)],
+        );
+      },
+    );
   }
 
   Widget _entry(FileSystemEntity entity, int depth) {
@@ -87,7 +102,7 @@ class _FileExplorerState extends State<FileExplorer> {
             },
             child: Padding(
               padding: EdgeInsets.only(
-                left: 8 + depth * 16.0,
+                left: 8 + depth.clamp(0, 5) * 12.0,
                 right: 6,
                 top: 6,
                 bottom: 6,
@@ -193,7 +208,7 @@ class _FileExplorerState extends State<FileExplorer> {
                 ),
                 IconButton(
                   tooltip: 'Refresh explorer',
-                  onPressed: () => setState(() {}),
+                  onPressed: () => setState(_listings.clear),
                   icon: const Icon(Icons.refresh, size: 17),
                 ),
               ],

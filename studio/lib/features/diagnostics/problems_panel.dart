@@ -6,6 +6,7 @@ import '../../core/theme/studio_theme.dart';
 class ProblemsPanel extends StatelessWidget {
   final List<CompilerDiagnostic> diagnostics;
   final bool checked;
+  final ValueChanged<CompilerDiagnostic>? onQuickFix;
   final ValueChanged<CompilerDiagnostic> onSelect;
 
   const ProblemsPanel({
@@ -13,6 +14,7 @@ class ProblemsPanel extends StatelessWidget {
     required this.diagnostics,
     required this.checked,
     required this.onSelect,
+    this.onQuickFix,
   });
 
   @override
@@ -53,6 +55,15 @@ class ProblemsPanel extends StatelessWidget {
             style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
           ),
           onTap: () => onSelect(diagnostic),
+          trailing: IconButton(
+            tooltip: diagnostic.fix == null
+                ? 'No automatic correction is available. Edit the source at the reported location.'
+                : 'Preview Quick Fix',
+            onPressed: diagnostic.fix == null || onQuickFix == null
+                ? null
+                : () => onQuickFix!(diagnostic),
+            icon: const Icon(Icons.build_circle_outlined, size: 19),
+          ),
         );
       },
     );

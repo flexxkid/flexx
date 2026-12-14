@@ -93,17 +93,32 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
     }
   }
 
-  void _loadSource(String path) {
+  int _sourceRequest = 0;
+
+  Future<void> _loadSource(String path) async {
+    final request = ++_sourceRequest;
+    var filePath = path;
+    var lines = ['Source file is unavailable.'];
     try {
       final file = File(path);
-
-      displayedFile = file.resolveSymbolicLinksSync();
-
-      sourceLines = file.readAsLinesSync();
-    } catch (_) {
-      displayedFile = path;
-
-      sourceLines = ['Source file is unavailable.'];
+      filePath = await file.resolveSymbolicLinks();
+      if (!path.toLowerCase().endsWith('.fxb') &&
+          await file.length() <= 5 * 1024 * 1024) {
+        lines = await file.readAsLines();
+      }
+    } on FileSystemException {
+      // Keep the requested path visible when the source cannot be opened.
+    }
+    if (!mounted || request != _sourceRequest) return;
+    setState(() {
+      displayedFile = filePath;
+      sourceLines = lines;
+    });
+    final location = debugger.snapshot?['location'];
+    if (location is Map &&
+        location['file'] == filePath &&
+        location['line'] is int) {
+      _scrollTo(location['line'] as int);
     }
   }
 
@@ -164,30 +179,16 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
     return value is Map ? value : {};
   }
 
-  Widget _heading(String text) {
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1,
-        ),
-      ),
-    );
-  }
-
   Widget _control(
     IconData icon,
     String label,
     bool enabled,
     VoidCallback action,
   ) {
-    return TextButton.icon(
+    return IconButton(
       onPressed: enabled ? action : null,
+      tooltip: label,
       icon: Icon(icon, size: 19),
-      label: Text(label),
     );
   }
 
@@ -232,13 +233,13 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
             debugger.active,
             () => unawaited(debugger.stop()),
           ),
-          _control(Icons.restart_alt, 'Restart', !debugger.active, () {
+          _control(Icons.restart_alt, 'Restart', debugger.canRestart, () {
             unawaited(debugger.start(widget.sourcePath));
           }),
           _control(
             Icons.clear_all,
             'Clear Breakpoints',
-            true,
+            debugger.breakpoints.isNotEmpty,
             debugger.clearBreakpoints,
           ),
         ],
@@ -259,7 +260,7 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _heading('SOURCE'),
+        const SizedBox(height: 2),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           child: Text(
@@ -469,6 +470,7 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
   }
 
   void _sendInput() {
+    if (!debugger.canSendInput) return;
     debugger.send('input', {'text': input.text});
 
     input.clear();
@@ -478,7 +480,13 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _heading('DEBUG OUTPUT'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+          child: Text(
+            debugger.waitingForInput ? 'WAITING FOR INPUT' : 'DEBUG OUTPUT',
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+        ),
         Expanded(
           child: SingleChildScrollView(
             reverse: true,
@@ -490,15 +498,18 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
           child: TextField(
             controller: input,
-            enabled: debugger.active,
+            enabled: debugger.canSendInput,
             onSubmitted: (_) => _sendInput(),
             decoration: InputDecoration(
-              hintText: 'Queue program input',
+              hintText: debugger.waitingForInput
+                  ? 'Enter program input'
+                  : 'Queue program input',
+              isDense: true,
               suffixIcon: IconButton(
-                onPressed: debugger.active ? _sendInput : null,
+                onPressed: debugger.canSendInput ? _sendInput : null,
                 icon: const Icon(Icons.send),
               ),
             ),
@@ -510,10 +521,11 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final content = SafeArea(
-      child: Column(
+    final content = LayoutBuilder(
+      builder: (context, viewport) => Column(
         children: [
           ListTile(
+            dense: true,
             leading: const Icon(Icons.bug_report_outlined),
             title: const Text('Flexx Debugger'),
             subtitle: Text('Session: ${debugger.state}'),
@@ -529,7 +541,8 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                if (constraints.maxWidth < 750) {
+                if (constraints.maxWidth < 600 &&
+                    constraints.maxHeight >= 300) {
                   return Column(
                     children: [
                       Expanded(flex: 3, child: _sourceView()),
@@ -550,15 +563,25 @@ class _DebuggerPanelState extends State<DebuggerPanel> {
             ),
           ),
           const Divider(height: 1),
-          SizedBox(height: 180, child: _outputPanel()),
+          SizedBox(
+            height: (viewport.maxHeight * 0.36).clamp(80.0, 180.0),
+            child: _outputPanel(),
+          ),
         ],
       ),
     );
 
     final keyboardContent = CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.f6): () =>
+        const SingleActivator(LogicalKeyboardKey.f5): () =>
             _debugCommand('continue'),
+        const SingleActivator(LogicalKeyboardKey.f6): () {
+          if (debugger.running) {
+            debugger.send('pause');
+          } else {
+            _debugCommand('continue');
+          }
+        },
 
         const SingleActivator(LogicalKeyboardKey.f9): _toggleCurrentBreakpoint,
 

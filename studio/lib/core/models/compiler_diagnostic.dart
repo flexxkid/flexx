@@ -1,5 +1,29 @@
 import 'dart:convert';
 
+class DiagnosticFix {
+  final int line;
+  final int column;
+  final String text;
+
+  const DiagnosticFix(this.line, this.column, this.text);
+
+  int? offsetIn(String source) {
+    final lines = source.split('\n');
+    if (line < 1 ||
+        line > lines.length ||
+        column < 1 ||
+        column > lines[line - 1].length + 1) {
+      return null;
+    }
+
+    var offset = column - 1;
+    for (var index = 0; index < line - 1; index++) {
+      offset += lines[index].length + 1;
+    }
+    return offset;
+  }
+}
+
 class CompilerDiagnostic {
   final String code;
   final String message;
@@ -9,6 +33,7 @@ class CompilerDiagnostic {
   final int line;
   final int column;
   final int length;
+  final DiagnosticFix? fix;
 
   const CompilerDiagnostic({
     required this.code,
@@ -19,9 +44,18 @@ class CompilerDiagnostic {
     required this.line,
     required this.column,
     required this.length,
+    this.fix,
   });
 
   factory CompilerDiagnostic.fromJson(Map<String, dynamic> json) {
+    final fix = switch (json) {
+      {
+        'code': 'FLX2001',
+        'fix': {'line': int line, 'column': int column, 'text': ';'},
+      } =>
+        DiagnosticFix(line, column, ';'),
+      _ => null,
+    };
     return CompilerDiagnostic(
       code: json['code']?.toString() ?? 'UNKNOWN',
       message: json['message']?.toString() ?? 'Unknown error',
@@ -31,6 +65,7 @@ class CompilerDiagnostic {
       line: (json['line'] as num?)?.toInt() ?? 1,
       column: (json['column'] as num?)?.toInt() ?? 1,
       length: (json['length'] as num?)?.toInt() ?? 1,
+      fix: fix,
     );
   }
 

@@ -8,7 +8,7 @@ class EditorTabs extends StatelessWidget {
   final EditorDocument? active;
 
   final ValueChanged<EditorDocument> onSelect;
-  final ValueChanged<EditorDocument> onClose;
+  final ValueChanged<EditorDocument>? onClose;
 
   const EditorTabs({
     super.key,
@@ -83,7 +83,9 @@ class EditorTabs extends StatelessWidget {
                         const SizedBox(width: 5),
                         IconButton(
                           tooltip: 'Close ${document.name}',
-                          onPressed: () => onClose(document),
+                          onPressed: onClose == null || document.isSaving
+                              ? null
+                              : () => onClose!(document),
                           icon: const Icon(Icons.close, size: 15),
                         ),
                       ],

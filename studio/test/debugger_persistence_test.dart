@@ -57,6 +57,28 @@ void main() {
     expect(debugger.breakpoints['module.flexx'], {7});
   });
 
+  test(
+    'relocates unchanged breakpoint lines after inserting or deleting lines',
+    () {
+      const path = 'main.flexx';
+      debugger.toggleBreakpoint(path, 2);
+      debugger.toggleBreakpoint(path, 4);
+      debugger.relocateBreakpoints(
+        path,
+        'start\nfirst\nsecond\nthird',
+        'start\nnew\nfirst\nsecond\nthird',
+      );
+      expect(debugger.breakpoints[path], {3, 5});
+
+      debugger.relocateBreakpoints(
+        path,
+        'start\nnew\nfirst\nsecond\nthird',
+        'start\nnew\nsecond\nthird',
+      );
+      expect(debugger.breakpoints[path], {4});
+    },
+  );
+
   test('supports serialization round trips', () {
     debugger.toggleBreakpoint('main.flexx', 5);
     debugger.toggleBreakpoint('module.flexx', 9);

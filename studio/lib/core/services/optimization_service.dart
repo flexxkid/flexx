@@ -94,7 +94,11 @@ class OptimizationService {
     return OptimizationReport.fromJson(output);
   }
 
-  Future<String> build(String sourcePath, String destination) async {
+  Future<String> build(
+    String sourcePath,
+    String destination, {
+    String? inputVersion,
+  }) async {
     final source = File(sourcePath).absolute;
     final output = File(destination).absolute;
 
@@ -103,6 +107,7 @@ class OptimizationService {
       source.path,
       '-o',
       output.path,
+      if (inputVersion != null) ...['--expect-input', inputVersion],
     ], source.parent.path);
   }
 

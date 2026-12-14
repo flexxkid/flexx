@@ -74,6 +74,14 @@ Flexx { import "score.flexx" as scoring; print scoring.score; }
     },
   );
 
+  test('does not offer an insertion before a stray expression', () async {
+    final entry = await write('main.flexx', 'Flexx { print 1 2; }');
+    final invalid = report(await cli(['check', entry.path, '--json']));
+    final diagnostic = (invalid['diagnostics'] as List).single as Map;
+    expect(diagnostic['code'], 'FLX2001');
+    expect(diagnostic['fix'], isNull);
+  });
+
   test('optimization preview rejects changed module bytecode', () async {
     final module = await write(
       'score.flexx',

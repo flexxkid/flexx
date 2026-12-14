@@ -10,15 +10,19 @@ class WorkspaceService {
         .last;
   }
 
-  static List<FileSystemEntity> listDirectory(String path) {
-    final entities = Directory(path)
-        .listSync(followLinks: false)
-        .where((entity) {
-          return !ignoredNames.contains(nameOf(entity));
-        })
-        .where((entity) {
-          return entity is Directory || entity is File;
-        })
+  static List<FileSystemEntity> listDirectory(String path) =>
+      _sortedEntries(Directory(path).listSync(followLinks: false));
+
+  static Future<List<FileSystemEntity>> readDirectory(String path) async =>
+      _sortedEntries(await Directory(path).list(followLinks: false).toList());
+
+  static List<FileSystemEntity> _sortedEntries(List<FileSystemEntity> entries) {
+    final entities = entries
+        .where(
+          (entity) =>
+              !ignoredNames.contains(nameOf(entity)) &&
+              (entity is Directory || entity is File),
+        )
         .toList();
 
     entities.sort((first, second) {
