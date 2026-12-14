@@ -131,9 +131,19 @@ void main() {
         contains('print "latest"; // keep comment'),
       );
 
+      await tester.enterText(editor, 'Flexx { print "latest run"; }\n');
+      expect(
+        await tester.runAsync(source.readAsString),
+        isNot(contains('latest run')),
+      );
       await tester.tap(run);
       await until(
-        () => tester.widget<OutputPanel>(output).output.contains('latest\n'),
+        () =>
+            tester.widget<OutputPanel>(output).output.contains('latest run\n'),
+      );
+      expect(
+        await tester.runAsync(source.readAsString),
+        contains('latest run'),
       );
       await until(() => enabled(run));
       expect(
@@ -156,7 +166,8 @@ void main() {
       expect(find.textContaining('INSTRUCTIONS'), findsOneWidget);
       await shortcut(LogicalKeyboardKey.f5);
       await until(
-        () => tester.widget<OutputPanel>(output).output.contains('latest\n'),
+        () =>
+            tester.widget<OutputPanel>(output).output.contains('latest run\n'),
       );
 
       await until(() => enabled(run));
@@ -172,7 +183,8 @@ void main() {
       await open(source.path);
       await tester.tap(run);
       await until(
-        () => tester.widget<OutputPanel>(output).output.contains('latest\n'),
+        () =>
+            tester.widget<OutputPanel>(output).output.contains('latest run\n'),
       );
 
       await until(() => enabled(run));

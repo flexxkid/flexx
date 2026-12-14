@@ -51,6 +51,7 @@ flexx-*-source.txt
 flexx-*-results.txt
 flexx-*-benchmark.txt
 flexx-*-validation.txt
+flexx-*-acceptance.txt
 
 # Platform-generated files
 .DS_Store

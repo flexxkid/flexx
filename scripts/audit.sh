@@ -27,9 +27,6 @@ dart format \
 echo "========== COMPILER STATIC ANALYSIS =========="
 dart analyze --fatal-infos lib bin test tools
 
-echo "========== PRODUCTION AUDIT TESTS =========="
-dart test test/audit --reporter expanded
-
 echo "========== COMPILER REGRESSION TESTS =========="
 dart test --reporter compact
 
@@ -43,10 +40,13 @@ echo "========== STUDIO VALIDATION =========="
         --set-exit-if-changed \
         lib test
 
-    flutter analyze --no-fatal-infos
+    flutter analyze
 
     flutter test --reporter compact
 )
+
+echo "========== README EXAMPLE VALIDATION =========="
+bash scripts/test_readme_examples.sh
 
 echo "========== GIT DIFF VALIDATION =========="
 git diff --check

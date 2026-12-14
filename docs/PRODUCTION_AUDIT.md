@@ -13,28 +13,28 @@
 
 | ID | Component | Finding or investigation | Severity | Status |
 |---|---|---|---|---|
-| FLX-001 | Studio | Legacy window management API | Medium | Open |
-| FLX-002 | Editor | Wrapped-line gutter alignment | Medium | Open |
-| FLX-003 | Debugger | Breakpoint relocation after edits | Medium | Open |
-| FLX-004 | Debugger | Interactive input handling | High | Open |
-| FLX-005 | Debugger | Process startup and shutdown races | High | Open |
-| FLX-006 | Editor | Mutation commands during debugging | High | Open |
-| FLX-007 | Editor | Unsaved document protection | High | Investigate |
-| FLX-008 | Filesystem | Atomic saves and external modifications | High | Investigate |
+| FLX-001 | Studio | Legacy window management API | Medium | Resolved in Linux runner |
+| FLX-002 | Editor | Wrapped-line gutter alignment | Medium | Verified in editor geometry test |
+| FLX-003 | Debugger | Breakpoint relocation after edits | Medium | Verified for unchanged lines across inserts and deletes |
+| FLX-004 | Debugger | Interactive input handling | High | Verified through live debugger protocol |
+| FLX-005 | Debugger | Process startup and shutdown races | High | Covered by debugger lifecycle regressions |
+| FLX-006 | Editor | Mutation commands during debugging | High | Verified in editor mutation tests |
+| FLX-007 | Editor | Unsaved document protection | High | Protected by save and close guards |
+| FLX-008 | Filesystem | Atomic saves and external modifications | High | Verified in atomic-write and Studio integration tests |
 | FLX-009 | Compiler | Numeric and collection edge cases | High | Investigate |
-| FLX-010 | Modules | Import validation and diagnostic attribution | Medium | Investigate |
+| FLX-010 | Modules | Import validation and diagnostic attribution | Medium | Verified for imported lexer, parser and semantic diagnostics |
 | FLX-011 | Optimizer | Runtime semantic equivalence | High | Investigate |
 | FLX-012 | Runtime | Resource exhaustion and recursion | High | Investigate |
 | FLX-013 | Bytecode | Malformed artifact validation | High | Investigate |
-| FLX-014 | Studio | Responsive layout across screen sizes | Medium | Investigate |
-| FLX-015 | Studio | Keyboard shortcut consistency | Medium | Investigate |
-| FLX-016 | Dependencies | Compatibility and maintenance assessment | Medium | Open |
-| FLX-017 | Terminal | Child process cleanup | High | Investigate |
-| FLX-018 | Studio | Session restoration and persistence races | Medium | Investigate |
-| FLX-019 | Packaging | Installation and uninstallation reliability | High | Investigate |
-| FLX-020 | Documentation | Accuracy of language and IDE instructions | Medium | Investigate |
-| FLX-021 | Studio | Debugger and compiler operation coordination | High | Investigate |
-| FLX-022 | Studio | Optimization cancellation and output safety | High | Investigate |
+| FLX-014 | Studio | Responsive layout across screen sizes | Medium | Covered by six viewport regressions |
+| FLX-015 | Studio | Keyboard shortcut consistency | Medium | Covered by toolbar and shortcut integration |
+| FLX-016 | Dependencies | Compatibility and maintenance assessment | Medium | Removed legacy window and PTY dependencies |
+| FLX-017 | Terminal | Child process cleanup | High | Replaced the PTY transport and verified release restarts |
+| FLX-018 | Studio | Session restoration and persistence races | Medium | Session snapshots and writes serialized |
+| FLX-019 | Packaging | Installation and uninstallation reliability | High | Linux release built and user-level installation verified |
+| FLX-020 | Documentation | Accuracy of language and IDE instructions | Medium | Updated Studio usage and supported limits |
+| FLX-021 | Studio | Debugger and compiler operation coordination | High | Verified compiler cancellation and debugger operation guards |
+| FLX-022 | Studio | Optimization cancellation and output safety | High | Verified output bounds and stale optimizer preview rejection |
 
 ## Release acceptance criteria
 
@@ -473,3 +473,32 @@ Pending protocol investigations:
 - Interactive debugger session recovery.
 
 These investigations must be resolved before production release.
+
+## Studio final functional audit
+
+The Studio integration suite drives the normal shell callbacks and shortcuts
+against a freshly built Flexx executable. The native dialog return values
+are supplied by the test harness. The independent Linux acceptance run
+launches the installed desktop entry and exercises the GTK selection dialogs.
+
+| Area | Correction and evidence |
+|---|---|
+| Check and Quick Fix | Compiler tokens retain source file identity through module resolution. Only a semicolon at a recognized statement boundary offers a preview. The Studio workflow test applies it and reruns Check. |
+| Run, Build and Inspect | Compiler actions reserve the active document before preparation. Stop cancels preparation and running processes. Build As uses a native destination chooser and existing outputs require confirmation. Inspection identifies its input and reports truncation when the display limit is reached. |
+| Visual debugging | The protocol waits cooperatively for input, with Stop and EOF accepted during the wait. Studio locks source mutations, follows mapped lines, and stops when a monitored source changes on disk. |
+| Optimizer | The compiler identifies the input behind a report and checks it again before saving. Compiler subprocesses enforce time and output limits. |
+| Files and session | Writes to the same canonical destination are serialized and compare the expected content before replacement. Workspace, tabs, theme, fonts and breakpoints share a serialized preferences writer. |
+| Linux lifecycle | GTK handles guarded window close and owns the terminal PTY descriptors and child watches. Terminal and REPL keep their sessions across panel visibility changes. Workspace changes close the old sessions. |
+
+The consolidated compiler and Studio runs passed 694 and 127 tests
+respectively. Formatting, static analysis, the three README examples and
+the Linux x86-64 release build passed. The staged-content checks for the
+implementation checkpoints reported no credential matches.
+
+The installed application ran Check, Run and Build from a workspace opened
+with the GTK chooser. A debugger session stepped and stopped after resizing
+to 640 × 480. The installed window was exercised at 640 × 480, 800 × 600,
+1024 × 768, 1280 × 720, 1440 × 900 and 1920 × 1080. Terminal command output
+and PTY descriptor counts were checked in the release application. The
+local acceptance report records which additional desktop cases were verified
+and which require a manual pass.

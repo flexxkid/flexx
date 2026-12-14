@@ -6,7 +6,7 @@
 - Studio version: 0.4.0-dev
 - Bytecode format: 4
 - Debugger protocol: 1
-- Development stage: Feature stabilization
+- Development stage: Linux release acceptance
 - Primary supported desktop platform: Linux
 
 ## Completed development milestones
@@ -35,10 +35,10 @@ Implementation status does not imply production readiness.
 
 | Build | Deliverable | Status |
 |---|---|---|
-| 10A | Functionality and logical audit | Pending |
-| 10B | Security, reliability and performance audit | Pending |
-| 10C | Documentation and developer guides | Pending |
-| 10D | Installation, packaging and distribution | Pending |
+| 10A | Functionality and logical audit | Corrections implemented, acceptance tracked in the audit register |
+| 10B | Security, reliability and performance audit | Targeted regressions added, acceptance tracked in the audit register |
+| 10C | Documentation and developer guides | Studio workflows updated |
+| 10D | Installation, packaging and distribution | Linux release acceptance tracked in the audit register |
 
 ## Measured optimization benchmark
 
@@ -56,14 +56,9 @@ These measurements apply to the recorded benchmark workload.
 
 ## Known technical debt
 
-- Legacy window_manager API usage.
-- Breakpoint relocation following source edits.
-- Wrapped-line gutter alignment.
-- Fully asynchronous debugger input handling.
-- Process lifecycle and cancellation edge cases.
-- Editor mutation guards during debugging.
-- Responsive toolbar consolidation.
-- Dependency compatibility assessment.
+- Breakpoints in deleted or extensively rewritten source lines require manual placement.
+- Terminal jobs deliberately detached into their own Linux session can outlive Studio.
+- Historical artifacts without source mappings cannot be debugged at source level.
 - Cross-platform distribution validation.
 
 ## Development policy

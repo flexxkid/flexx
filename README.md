@@ -492,12 +492,12 @@ flexx-studio
 | Native file dialogs | Open and save files using system dialogs |
 | Editor tabs | Work on several files at once |
 | Search and replace | Find and update text |
-| Compiler integration | Check, run and build programs |
-| Problems panel | Locate reported compilation errors |
-| Output panel | Read program output and compiler messages |
+| Compiler integration | Check, run and build programs, and run compiled artifacts |
+| Problems panel | Jump to errors in the program or its imports and preview supported Quick Fixes |
+| Output panel | Read compiler messages and send input to running programs |
 | Integrated terminal | Run development commands |
 | REPL | Experiment with the language interactively |
-| Bytecode inspector | Examine generated instructions |
+| Bytecode inspector | Examine instructions, constants, functions and available source locations |
 | Optimizer | Analyze and build optimized artifacts |
 | Visual debugger | Pause and inspect program execution |
 | Breakpoints | Stop execution at selected source lines |
@@ -515,7 +515,7 @@ Open Flexx Studio and create or open a folder for your programs.
 
 Create `arcade.flexx`, enter the arcade example and save the file.
 
-Select Run and watch your score appear in the output panel.
+Select **Run** or press **F5**. Studio saves modified tabs before launching the program and shows the result in **Output**. If the program calls `input()`, enter your response there. Use **Stop** or **Shift+F5** to interrupt it.
 
 Change the number of coins and run it again.
 
@@ -531,7 +531,9 @@ Use autocomplete while editing the program, check it for errors and run it to se
 
 When you are satisfied with the result, use Build to generate a compiled bytecode artifact.
 
-You can inspect that artifact directly within Studio to explore how the compiler translated your program.
+Open the generated `.fxb` file in Studio and choose **Inspect** to see how the compiler translated your program. You can also run the artifact directly or use **Build As** to choose a destination.
+
+If **Check** reports a missing semicolon with a suggested correction, select **Preview Quick Fix** in **Problems**. The preview shows the affected line before and after the insertion. Studio checks the project again after applying it.
 
 ### Example 3 — Debug a tournament
 
@@ -549,7 +551,7 @@ Open the tournament folder as a workspace.
 
 The debugger makes it easier to understand why a program behaves in a particular way instead of relying entirely on print statements.
 
-For programs requiring interactive input, normal execution is recommended unless the debugger input has been prepared in advance.
+When a debugged program requests input, enter it in **Debug Output**. You can also queue input in advance. **Stop** remains available while the program is waiting. Compiled artifacts can be debugged when they include source mapping. For source navigation, keep the original source files at the recorded paths.
 
 ---
 
