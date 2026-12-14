@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flexx_studio/core/services/compiler_service.dart';
+import 'package:flexx_studio/core/services/debugger_service.dart';
 import 'package:flexx_studio/features/compiler/output_panel.dart';
 import 'package:flexx_studio/features/shell/studio_shell.dart';
 import 'package:flutter/material.dart';
@@ -41,11 +42,15 @@ void main() {
       final source = File('${workspace!.path}/First program.flexx');
       final loop = File('${workspace.path}/loop.flexx');
       final artifact = File('${workspace.path}/compiled Café.fxb');
+      final inputSource = File('${workspace.path}/input.flexx');
       var paths = [source.path];
 
       await tester.runAsync(() async {
         await source.writeAsString('Flexx { print "old"; }\n');
         await loop.writeAsString('Flexx { while (true) {} }\n');
+        await inputSource.writeAsString(
+          'Flexx { print input("First?"); print input("Second?"); }\n',
+        );
       });
 
       const dialogs = MethodChannel('plugins.flutter.io/file_selector');
@@ -60,10 +65,14 @@ void main() {
       );
       addTearDown(() => messenger.setMockMethodCallHandler(dialogs, null));
 
+      final debugger = StudioDebugger(
+        resolveCompiler: () async => compiler.path,
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: StudioShell(
             detectCompiler: false,
+            debugger: debugger,
             onToggleTheme: () {},
             compilerSession: CompilerSession(
               resolveCompiler: () async => compiler.path,
@@ -218,6 +227,37 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await open(inputSource.path);
+      await shortcut(
+        LogicalKeyboardKey.f5,
+        modifier: LogicalKeyboardKey.controlLeft,
+      );
+      await until(() => debugger.paused);
+      final inputEditor = find.byKey(ValueKey('editor:${inputSource.path}'));
+      expect(tester.widget<TextField>(inputEditor).readOnly, isTrue);
+      await tester.tap(find.byTooltip('Continue'));
+      await until(() => debugger.waitingForInput);
+      expect(debugger.sendInput('Zoë'), isTrue);
+      expect(debugger.sendInput('duplicate'), isFalse);
+      await until(
+        () => debugger.waitingForInput && debugger.output.contains('Second?'),
+      );
+      await tester.tap(find.byTooltip('Hide debugger'));
+      await tester.pump();
+      expect(debugger.waitingForInput, isTrue);
+      await tester.tap(find.byTooltip('Show debugger'));
+      await tester.pump();
+      final firstSession = debugger.sessionId;
+      await tester.tap(find.byTooltip('Restart'));
+      await until(() => debugger.sessionId > firstSession && debugger.paused);
+      expect(debugger.output, isNot(contains('Zoë')));
+      await tester.tap(find.byTooltip('Continue'));
+      await until(() => debugger.waitingForInput);
+      await tester.tap(find.byTooltip('Close debugger'));
+      await until(() => !debugger.active);
+      expect(tester.widget<TextField>(inputEditor).readOnly, isFalse);
+
+      await open(source.path);
       await tester.enterText(editor, 'Flexx { print "editor"; }');
       await tester.runAsync(
         () => source.writeAsString('Flexx { print "external"; }'),

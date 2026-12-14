@@ -9,15 +9,16 @@ import '../../core/services/optimization_service.dart';
 
 class OptimizationDialog extends StatefulWidget {
   final String sourcePath;
+  final OptimizationService? service;
 
-  const OptimizationDialog({super.key, required this.sourcePath});
+  const OptimizationDialog({super.key, required this.sourcePath, this.service});
 
   @override
   State<OptimizationDialog> createState() => _OptimizationDialogState();
 }
 
 class _OptimizationDialogState extends State<OptimizationDialog> {
-  final service = OptimizationService();
+  late final service = widget.service ?? OptimizationService();
 
   OptimizationReport? report;
 
@@ -502,7 +503,7 @@ class _OptimizationDialogState extends State<OptimizationDialog> {
 
   @override
   void dispose() {
-    service.dispose();
+    if (widget.service == null) service.dispose();
 
     super.dispose();
   }

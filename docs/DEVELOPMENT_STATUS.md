@@ -97,3 +97,17 @@ for protected live module exports.
 Older compiled module artifacts retain their original
 snapshot-based export behaviour. Recompile the original
 source to obtain live namespace semantics.
+
+
+## Cycle 2 debugger and process coordination
+
+- Debugger restart replaces the active subprocess and its input state.
+- Breakpoints retain canonical file identity and indicate unmapped lines.
+- Same-line stepping uses statement columns. Recursive frames retain their
+  own variables and parameter labels. Large inspection previews are bounded.
+- Terminal and REPL sessions remain independent and survive panel visibility
+  changes. Bash starts when requested. Flexx REPL starts the resolved compiler
+  directly.
+- Compiler and optimizer cancellation take precedence over late discovery.
+  Native exit confirmation preserves unsaved work and cleans up active sessions
+  after the user confirms.

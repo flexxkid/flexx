@@ -551,7 +551,34 @@ Open the tournament folder as a workspace.
 
 The debugger makes it easier to understand why a program behaves in a particular way instead of relying entirely on print statements.
 
-When a debugged program requests input, enter it in **Debug Output**. You can also queue input in advance. **Stop** remains available while the program is waiting. Compiled artifacts can be debugged when they include source mapping. For source navigation, keep the original source files at the recorded paths.
+Use **F9** to toggle a breakpoint. The **Breakpoints** tab lists saved
+breakpoints and identifies lines with no executable location in the
+current debug session. **Call Stack** lets you select a frame and inspect
+its variables and source. Debugging compiled and optimized artifacts
+requires source mappings and the original files at the recorded paths.
+
+**F5** continues a paused session. **F6** pauses or continues, **F10**
+steps over, **F11** steps into, **Shift+F11** steps out, and **Shift+F5**
+stops execution. **Restart** starts a fresh session, even while the current
+program is paused or waiting for input. Hiding the debugger keeps the
+session active. Closing it ends the session.
+
+When the program requests input, enter one answer in **Debug Output**.
+**Stop** and **Restart** remain available while the program waits. Clearing
+debug output leaves execution and breakpoints in place.
+
+### Terminal and REPL
+
+Use **Start terminal** in the Terminal tab to open Bash in the workspace
+directory. The terminal toolbar can clear scrollback, interrupt a command,
+restart the shell, or close the session. With terminal focus, **Ctrl+C**
+interrupts the foreground command. With editor focus, it copies selected text.
+
+The **REPL** tab runs Flexx directly and keeps its own variables and
+functions. Use `:help` for commands, `:reset` to clear definitions,
+`:clear` to clear the display, and `:exit` to end the session. Use the
+start control to open a fresh REPL. Imports and exports require a saved
+Flexx program. Switching or hiding the panels preserves their sessions.
 
 ---
 

@@ -7,6 +7,10 @@ import '../models/optimization_report.dart';
 import 'compiler_service.dart';
 
 class OptimizationService {
+  OptimizationService({Future<String?> Function()? resolveCompiler})
+    : _resolveCompiler = resolveCompiler ?? CompilerService.executable;
+
+  final Future<String?> Function() _resolveCompiler;
   Process? _process;
 
   bool _busy = false;
@@ -31,14 +35,11 @@ class OptimizationService {
     _cancelled = false;
 
     try {
-      final executable = await CompilerService.executable();
+      final executable = await _resolveCompiler();
 
+      if (_cancelled || _disposed) throw StateError('Optimization cancelled.');
       if (executable == null) {
         throw StateError('Flexx compiler is not installed.');
-      }
-
-      if (_cancelled || _disposed) {
-        throw StateError('Optimization cancelled.');
       }
 
       final process = await Process.start(
@@ -124,6 +125,7 @@ class OptimizationService {
       await process.exitCode.timeout(const Duration(seconds: 2));
     } on TimeoutException {
       process.kill(ProcessSignal.sigkill);
+      await process.exitCode.timeout(const Duration(seconds: 2));
     }
   }
 

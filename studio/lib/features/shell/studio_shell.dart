@@ -1,6 +1,8 @@
 import '../optimizer/optimization_dialog.dart';
+import '../../core/services/optimization_service.dart';
 import '../../core/services/atomic_file_service.dart';
 import '../../core/models/debugger_workspace.dart';
+import '../../core/services/debugger_service.dart';
 import '../debugger/debugger_panel.dart';
 
 import 'dart:async';
@@ -50,6 +52,7 @@ class StudioShell extends StatefulWidget {
   final bool detectCompiler;
   final Future<void> Function()? flushTheme;
   final CompilerSession? compilerSession;
+  final StudioDebugger? debugger;
 
   const StudioShell({
     super.key,
@@ -57,6 +60,7 @@ class StudioShell extends StatefulWidget {
     this.detectCompiler = true,
     this.flushTheme,
     this.compilerSession,
+    this.debugger,
   });
 
   @override
@@ -96,6 +100,7 @@ class _StudioShellState extends State<StudioShell> {
   String _operationStatus = 'Ready';
 
   _Operation _operation = _Operation.idle;
+  OptimizationService? _optimizer;
   bool get _executing => _operation != _Operation.idle;
   bool get _canStopOperation => switch (_operation) {
     _Operation.preparing ||
@@ -109,12 +114,12 @@ class _StudioShellState extends State<StudioShell> {
   bool get _canSave =>
       !_restoringSession &&
       !_executing &&
-      _debugSource == null &&
+      !_debugWorkspace.active &&
       !_documents.any((document) => document.isSaving);
   bool get _canCloseTabs =>
-      !_executing && _debugSource == null && !_closingApplication;
+      !_executing && !_debugWorkspace.active && !_closingApplication;
   bool get _canEdit =>
-      !_executing && _debugSource == null && !(_active?.isArtifact ?? true);
+      !_executing && !_debugWorkspace.active && !(_active?.isArtifact ?? true);
   bool get _canBuild => _canCompile && (_active?.isSource ?? false);
   bool _acceptingInput = false;
   bool _checked = false;
@@ -325,7 +330,7 @@ class _StudioShellState extends State<StudioShell> {
 
     if (selected == null ||
         !mounted ||
-        _debugSource != null ||
+        _debugWorkspace.active ||
         _executing ||
         !_documents.contains(document) ||
         controller.text != source) {
@@ -460,10 +465,6 @@ class _StudioShellState extends State<StudioShell> {
   Future<AppExitResponse> _onWindowClose() async {
     if (_closingApplication || !mounted) return AppExitResponse.cancel;
 
-    if (_operation == _Operation.optimizing) {
-      _message('Close the optimizer before exiting Studio.');
-      return AppExitResponse.cancel;
-    }
     if (_restoringSession || _documents.any((document) => document.isSaving)) {
       _message('Wait for the current save operation to finish.');
       return AppExitResponse.cancel;
@@ -518,10 +519,14 @@ class _StudioShellState extends State<StudioShell> {
       await _persistSession();
 
       if (_debugWorkspace.active) {
-        await _debugWorkspace.stop();
+        await _debugWorkspace.debugger.close();
       }
 
       await _compilerSession.stop();
+      if (_optimizer case final optimizer?) {
+        await optimizer.cancel();
+        optimizer.dispose();
+      }
 
       await Future.wait([
         if (_terminalKey.currentState case final terminal?) terminal.stop(),
@@ -529,6 +534,7 @@ class _StudioShellState extends State<StudioShell> {
         if (widget.flushTheme case final flush?) flush(),
         _fontSave,
       ]);
+      await _debugWorkspace.debugger.flushBreakpoints();
       await StudioPreferences.flush();
       return AppExitResponse.exit;
     } catch (error) {
@@ -774,7 +780,7 @@ class _StudioShellState extends State<StudioShell> {
   }
 
   Future<bool> _saveDocument(EditorDocument document) async {
-    if (document.isSaving || _debugSource != null) {
+    if (document.isSaving || _debugWorkspace.debugger.hasSession) {
       return false;
     }
 
@@ -949,7 +955,7 @@ class _StudioShellState extends State<StudioShell> {
     }
   }
 
-  bool get _canCompile => _debugSource == null && _canCompileWithoutDebugger;
+  bool get _canCompile => !_debugWorkspace.active && _canCompileWithoutDebugger;
 
   bool get _canCompileWithoutDebugger =>
       !_executing &&
@@ -1353,9 +1359,11 @@ class _StudioShellState extends State<StudioShell> {
     });
   }
 
-  final _debugWorkspace = DebuggerWorkspace();
+  late final _debugWorkspace = DebuggerWorkspace(debugger: widget.debugger);
 
   String? _debugSource;
+  bool _showDebugger = true;
+  bool _wasDebugging = false;
 
   String? _lastDebugLocation;
 
@@ -1364,14 +1372,23 @@ class _StudioShellState extends State<StudioShell> {
   void _debugWorkspaceChanged() {
     if (!mounted) return;
 
-    setState(() {
-      if (_debugSource != null) {
-        final debugger = _debugWorkspace.debugger;
-        _operationStatus = debugger.waitingForInput
-            ? 'Debugger waiting for input'
-            : 'Debugger ${debugger.state}';
+    final active = _debugWorkspace.active;
+    if (_wasDebugging != active) {
+      _wasDebugging = active;
+      for (final document in _documents) {
+        document.controller.readOnly = active || document.isArtifact;
       }
-    });
+    }
+    if (_operation == _Operation.idle) {
+      setState(() {
+        if (_debugSource != null) {
+          final debugger = _debugWorkspace.debugger;
+          _operationStatus = debugger.waitingForInput
+              ? 'Debugger waiting for input'
+              : 'Debugger ${debugger.state}';
+        }
+      });
+    }
 
     final file = _debugWorkspace.executionFile;
     final line = _debugWorkspace.executionLine;
@@ -1476,7 +1493,10 @@ class _StudioShellState extends State<StudioShell> {
 
     try {
       if (!await _saveForExecution(document) || !mounted) return;
-      setState(() => _debugSource = document.path);
+      setState(() {
+        _debugSource = document.path;
+        _showDebugger = true;
+      });
       unawaited(_debugWorkspace.debugger.start(document.path));
     } catch (error) {
       _error(error);
@@ -1490,8 +1510,33 @@ class _StudioShellState extends State<StudioShell> {
     }
   }
 
+  Future<void> _restartDebugging() async {
+    final path = _debugSource;
+    if (path == null || _executing || _closingApplication) return;
+    final entry = _documents
+        .where((document) => document.path == path)
+        .firstOrNull;
+    if (entry == null) {
+      _error('Reopen the program before restarting the debugger.');
+      return;
+    }
+    try {
+      await _debugWorkspace.debugger.restart(
+        path,
+        prepare: () async {
+          if (!mounted || _closingApplication || _debugSource != path) {
+            return false;
+          }
+          return _saveForExecution(entry);
+        },
+      );
+    } catch (error) {
+      if (mounted) _error(error);
+    }
+  }
+
   Future<void> _closeDebugging() async {
-    await _debugWorkspace.stop();
+    await _debugWorkspace.debugger.close();
 
     if (!mounted) return;
 
@@ -1518,6 +1563,7 @@ class _StudioShellState extends State<StudioShell> {
       return;
     }
 
+    final optimizer = _optimizer = OptimizationService();
     setState(() => _operation = _Operation.optimizing);
 
     try {
@@ -1528,7 +1574,8 @@ class _StudioShellState extends State<StudioShell> {
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => OptimizationDialog(sourcePath: document.path),
+        builder: (_) =>
+            OptimizationDialog(sourcePath: document.path, service: optimizer),
       );
 
       if (mounted) {
@@ -1539,6 +1586,8 @@ class _StudioShellState extends State<StudioShell> {
     } catch (error) {
       _error(error);
     } finally {
+      optimizer.dispose();
+      _optimizer = null;
       if (mounted) setState(() => _operation = _Operation.idle);
     }
   }
@@ -1903,37 +1952,44 @@ class _StudioShellState extends State<StudioShell> {
       width: 48,
       child: ColoredBox(
         color: StudioTheme.panel(context),
-        child: Column(
-          children: [
-            const SizedBox(height: 8),
-            IconButton(
-              tooltip: 'Explorer',
-              color: _showExplorer
-                  ? StudioTheme.accent
-                  : StudioTheme.muted(context),
-              onPressed: () {
-                setState(() {
-                  _showExplorer = !_showExplorer;
-                });
-              },
-              icon: const Icon(Icons.file_copy_outlined),
-            ),
-            IconButton(
-              tooltip: 'Open workspace',
-              onPressed: _openWorkspace,
-              icon: const Icon(Icons.folder_open_outlined),
-            ),
-            IconButton(
-              tooltip: 'Toggle bottom panel',
-              onPressed: () {
-                setState(() {
-                  _showPanel = !_showPanel;
-                });
-              },
-              icon: const Icon(Icons.terminal),
-            ),
-            const Spacer(),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            children: [
+              const SizedBox(height: 8),
+              IconButton(
+                tooltip: 'Explorer',
+                color: _showExplorer
+                    ? StudioTheme.accent
+                    : StudioTheme.muted(context),
+                onPressed: () {
+                  setState(() {
+                    _showExplorer = !_showExplorer;
+                  });
+                },
+                icon: const Icon(Icons.file_copy_outlined),
+              ),
+              IconButton(
+                tooltip: 'Open workspace',
+                onPressed: _openWorkspace,
+                icon: const Icon(Icons.folder_open_outlined),
+              ),
+              IconButton(
+                tooltip: 'Toggle bottom panel',
+                onPressed: () {
+                  setState(() {
+                    _showPanel = !_showPanel;
+                  });
+                },
+                icon: const Icon(Icons.terminal),
+              ),
+              if (_debugSource != null && !_showDebugger)
+                IconButton(
+                  tooltip: 'Show debugger',
+                  onPressed: () => setState(() => _showDebugger = true),
+                  icon: const Icon(Icons.bug_report_outlined),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -2178,7 +2234,14 @@ class _StudioShellState extends State<StudioShell> {
             ),
           ),
           const Spacer(),
-          Text(_operationStatus, style: const TextStyle(fontSize: 11)),
+          Flexible(
+            flex: 2,
+            child: Text(
+              _operationStatus,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
           const SizedBox(width: 14),
           if (document != null) ...[
             Text(
@@ -2211,28 +2274,44 @@ class _StudioShellState extends State<StudioShell> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 1100;
-            return Flex(
-              direction: wide ? Axis.horizontal : Axis.vertical,
+            final width = wide
+                ? constraints.maxWidth * 6 / 11
+                : constraints.maxWidth;
+            final height = wide
+                ? constraints.maxHeight
+                : constraints.maxHeight * 3 / 5;
+            final visible = source != null && _showDebugger;
+
+            return Stack(
               children: [
-                Expanded(flex: wide ? 5 : 2, child: workspace),
-                if (source != null) ...[
-                  SizedBox(
-                    width: wide ? 1 : null,
-                    height: wide ? null : 1,
-                    child: ColoredBox(color: Theme.of(context).dividerColor),
-                  ),
-                  Expanded(
-                    flex: wide ? 6 : 3,
-                    child: DebuggerPanel(
-                      key: ValueKey('debugger:$source'),
-                      sourcePath: source,
-                      session: _debugWorkspace.debugger,
-                      autoStart: false,
-                      embedded: true,
-                      onClose: _closeDebugging,
+                Positioned.fill(
+                  right: visible && wide ? width + 1 : 0,
+                  bottom: visible && !wide ? height + 1 : 0,
+                  child: workspace,
+                ),
+                if (source != null)
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    width: width,
+                    height: height,
+                    child: Offstage(
+                      offstage: !visible,
+                      child: ExcludeFocus(
+                        excluding: !visible,
+                        child: DebuggerPanel(
+                          key: ValueKey('debugger:$source'),
+                          sourcePath: source,
+                          session: _debugWorkspace.debugger,
+                          autoStart: false,
+                          embedded: true,
+                          onClose: _closeDebugging,
+                          onRestart: _restartDebugging,
+                          onHide: () => setState(() => _showDebugger = false),
+                        ),
+                      ),
                     ),
                   ),
-                ],
               ],
             );
           },
@@ -2283,14 +2362,14 @@ class _StudioShellState extends State<StudioShell> {
           alt: true,
         ): _saveAs,
         const SingleActivator(LogicalKeyboardKey.f5): () {
-          if (_debugSource == null) {
+          if (!_debugWorkspace.active) {
             _compilerOperation('run');
-          } else if (_debugWorkspace.paused) {
+          } else if (_debugWorkspace.debugger.canResume) {
             _debugWorkspace.debugger.send('continue');
           }
         },
         const SingleActivator(LogicalKeyboardKey.f6): () {
-          if (_debugWorkspace.paused) {
+          if (_debugWorkspace.debugger.canResume) {
             _debugWorkspace.debugger.send('continue');
           } else if (_debugWorkspace.running) {
             _debugWorkspace.debugger.send('pause');
@@ -2425,6 +2504,20 @@ class _StudioShellState extends State<StudioShell> {
 
                                           breakpoints: _debugWorkspace
                                               .breakpointsFor(_active!.path),
+                                          unresolvedBreakpoints: {
+                                            for (final line
+                                                in _debugWorkspace
+                                                    .breakpointsFor(
+                                                      _active!.path,
+                                                    ))
+                                              if (_debugWorkspace.debugger
+                                                      .breakpointVerified(
+                                                        _active!.path,
+                                                        line,
+                                                      ) ==
+                                                  false)
+                                                line,
+                                          },
                                           executionLine:
                                               _debugWorkspace.executionFile ==
                                                   _active!.path
@@ -2512,6 +2605,7 @@ class _StudioShellState extends State<StudioShell> {
 
     _outputTimer?.cancel();
     _compilerSession.dispose();
+    _optimizer?.dispose();
 
     for (final document in _documents) {
       document.dispose();

@@ -506,3 +506,24 @@ and which require a manual pass.
 The installed dirty-window check verified that Cancel kept the editor open
 and preserved the original file. Save All and Close wrote the modified file
 before exit. The Studio integration suite covers the same lifecycle callback.
+
+
+## Cycle 2 debugger, terminal and process coordination
+
+| Area | Corrective coverage |
+|---|---|
+| Debugger stepping | Statement columns distinguish operations on one line. Regression tests exercise nested calls, optimized imported functions, recursive frames and captured values. |
+| Input and restart | Studio accepts one answer per prompt. Protocol replies carry request identity and old responses cannot resume a replacement session. |
+| Breakpoints | Preferences merge changes made during restoration. Mapped lines distinguish verified breakpoints from lines with no executable instruction. |
+| Inspection | Snapshots bound frame, binding, operand and value previews. Frame selection and panel visibility preserve inspection context during resizing. |
+| Terminal | Native terminal events and writes use session identity. Child watches start with the PTY, output drains before the exit event, and terminal display updates are batched. |
+| REPL | Each REPL owns a separate PTY and launches Flexx directly. Unsupported module declarations explain how to run them from a saved file. |
+| Shutdown | Cancelling exit preserves active operations. Confirmed exit cancels the optimizer and cleans up the debugger, compiler and PTYs. |
+
+Cycle 2 validation passed 698 compiler/runtime tests and 133 Studio tests.
+The Linux release passed desktop checks for optimized tournament debugging,
+sequential debugger input, Stop while waiting, and fresh input after
+restart. Native terminal stress completed 50 start/close cycles and 50
+restarts. The final close left zero PTY masters and zero direct children.
+Installed Cancel, Save All and Close, and Discard and Close were checked
+with a live REPL and a shell running a foreground command.

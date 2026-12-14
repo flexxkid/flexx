@@ -68,6 +68,7 @@ class CompilerSession {
   bool _busy = false;
   bool _disposed = false;
   bool _stopRequested = false;
+  bool _inputReady = false;
 
   bool get isRunning => _busy;
   bool get wasStopped => _stopRequested;
@@ -90,17 +91,13 @@ class CompilerSession {
 
     _busy = true;
     _stopRequested = false;
+    _inputReady = false;
 
     try {
       final compiler = await _resolveCompiler();
 
-      if (compiler == null) {
-        throw StateError('Flexx compiler was not found.');
-      }
-
-      if (_stopRequested || _disposed) {
-        return 130;
-      }
+      if (_stopRequested || _disposed) return 130;
+      if (compiler == null) throw StateError('Flexx compiler was not found.');
 
       final process = await Process.start(
         compiler,
@@ -113,21 +110,22 @@ class CompilerSession {
       unawaited(process.stdin.done.catchError((Object _) {}));
 
       if (_stopRequested || _disposed) {
-        process.kill();
+        process.kill(ProcessSignal.sigkill);
       } else {
+        _inputReady = true;
         onStarted?.call();
       }
 
       final output = process.stdout
           .transform(const Utf8Decoder(allowMalformed: true))
           .forEach((text) {
-            if (!_disposed) onOutput(text);
+            if (!_disposed && !_stopRequested) onOutput(text);
           });
 
       final errors = process.stderr
           .transform(const Utf8Decoder(allowMalformed: true))
           .forEach((text) {
-            if (!_disposed) onError(text);
+            if (!_disposed && !_stopRequested) onError(text);
           });
 
       var timedOut = false;
@@ -141,7 +139,8 @@ class CompilerSession {
         () => deadline?.cancel(),
       );
 
-      await Future.wait([output, errors]);
+      _inputReady = false;
+      await Future.wait([output, errors]).timeout(const Duration(seconds: 2));
       if (timedOut) {
         throw TimeoutException(
           'Compiler operation exceeded its time limit.',
@@ -152,6 +151,7 @@ class CompilerSession {
       return exitCode;
     } finally {
       _process = null;
+      _inputReady = false;
       _busy = false;
     }
   }
@@ -159,7 +159,7 @@ class CompilerSession {
   void sendInput(String text) {
     final process = _process;
 
-    if (process == null) {
+    if (process == null || !_inputReady || _stopRequested) {
       throw StateError('No program is accepting input.');
     }
 
@@ -179,7 +179,7 @@ class CompilerSession {
       await process.exitCode.timeout(const Duration(seconds: 2));
     } on TimeoutException {
       process.kill(ProcessSignal.sigkill);
-      await process.exitCode;
+      await process.exitCode.timeout(const Duration(seconds: 2));
     }
   }
 
