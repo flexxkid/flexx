@@ -165,4 +165,24 @@ fn counter() {
     expect(output, [10.0]);
     expect(otherOutput, [20.0]);
   });
+  test(
+    'reports unsupported module declarations and keeps prior REPL state',
+    () {
+      final values = <Object?>[];
+      final interactive = ReplSession(onPrint: values.add);
+      interactive.execute('let FlexxValue = 6;');
+      expect(
+        () => interactive.execute('import "scores.flexx" as scores;'),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('saved Flexx program'),
+          ),
+        ),
+      );
+      interactive.execute('print FlexxValue + 1;');
+      expect(values, [7.0]);
+    },
+  );
 }

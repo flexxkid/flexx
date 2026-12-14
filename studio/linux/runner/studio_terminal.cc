@@ -19,11 +19,15 @@ struct TerminalBridge;
 
 struct Terminal {
   TerminalBridge* bridge;
+  int64_t id;
   GPid pid;
   int fd;
   guint reader = 0;
   guint writer = 0;
   guint watcher = 0;
+  bool listening = false;
+  bool exited = false;
+  int exit_code = 0;
   GByteArray* input = g_byte_array_new();
 
   void CloseMaster() {
@@ -42,15 +46,22 @@ struct Terminal {
 
 struct TerminalBridge {
   FlMethodChannel* channel;
-  std::map<GPid, Terminal*> sessions;
+  std::map<int64_t, Terminal*> sessions;
+  int64_t next_id = 0;
 
   ~TerminalBridge() {
     fl_method_channel_set_method_call_handler(channel, nullptr, nullptr, nullptr);
     for (const auto& entry : sessions) {
       Terminal* terminal = entry.second;
       if (terminal->watcher) g_source_remove(terminal->watcher);
-      kill(-terminal->pid, SIGHUP);
-      kill(terminal->pid, SIGKILL);
+      if (!terminal->exited) {
+        kill(-terminal->pid, SIGHUP);
+        kill(terminal->pid, SIGKILL);
+        // Leave reaping to GLib even if the window is destroyed before exit.
+        g_child_watch_add(terminal->pid, [](GPid child, gint, gpointer) {
+          g_spawn_close_pid(child);
+        }, nullptr);
+      }
       delete terminal;
     }
     g_object_unref(channel);
@@ -59,37 +70,52 @@ struct TerminalBridge {
 
 void Emit(Terminal* terminal, const char* event, FlValue* value) {
   g_autoptr(FlValue) body = fl_value_new_map();
-  fl_value_set_string_take(body, "pid", fl_value_new_int(terminal->pid));
+  fl_value_set_string_take(body, "id", fl_value_new_int(terminal->id));
   fl_value_set_string_take(body, event, value);
   fl_method_channel_invoke_method(terminal->bridge->channel, "terminalEvent",
                                   body, nullptr, nullptr, nullptr);
 }
 
-bool Drain(Terminal* terminal) {
-  if (terminal->fd < 0) return false;
+enum class ReadResult { more, drained, closed };
+
+ReadResult Drain(Terminal* terminal) {
+  if (terminal->fd < 0) return ReadResult::closed;
   std::array<uint8_t, 16384> buffer;
   size_t used = 0;
-  bool open = true;
+  ReadResult result = ReadResult::more;
   while (used < buffer.size()) {
     const ssize_t count = read(terminal->fd, buffer.data() + used,
                                buffer.size() - used);
     if (count > 0) {
       used += static_cast<size_t>(count);
     } else if (count == 0 || errno != EINTR) {
-      open = count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+      result = count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)
+                   ? ReadResult::drained : ReadResult::closed;
       break;
     }
   }
   if (used) Emit(terminal, "bytes", fl_value_new_uint8_list(buffer.data(), used));
-  return open;
+  return result;
+}
+
+gboolean Pump(Terminal* terminal) {
+  const auto result = Drain(terminal);
+  if (result == ReadResult::more) return G_SOURCE_CONTINUE;
+  if (terminal->exited) {
+    Emit(terminal, "exitCode", fl_value_new_int(terminal->exit_code));
+    terminal->bridge->sessions.erase(terminal->id);
+    delete terminal;
+    return G_SOURCE_REMOVE;
+  }
+  if (result == ReadResult::closed) {
+    terminal->CloseMaster();
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
 }
 
 gboolean ReadReady(gint fd, GIOCondition condition, gpointer data) {
-  auto* terminal = static_cast<Terminal*>(data);
-  if (Drain(terminal)) return G_SOURCE_CONTINUE;
-  terminal->reader = 0;
-  terminal->CloseMaster();
-  return G_SOURCE_REMOVE;
+  return Pump(static_cast<Terminal*>(data));
 }
 
 gboolean WriteReady(gint fd, GIOCondition condition, gpointer data) {
@@ -111,12 +137,13 @@ gboolean WriteReady(gint fd, GIOCondition condition, gpointer data) {
 
 void ChildExited(GPid pid, gint status, gpointer data) {
   auto* terminal = static_cast<Terminal*>(data);
-  Drain(terminal);
-  const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
-  Emit(terminal, "exitCode", fl_value_new_int(code));
-  terminal->bridge->sessions.erase(pid);
+  terminal->watcher = 0;
+  terminal->exited = true;
+  terminal->exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
   g_spawn_close_pid(pid);
-  delete terminal;
+  // If output exceeds one dispatch, keep the read watch until the remaining
+  // bytes are drained, then emit exit. A retained slave cannot hold exit open.
+  if (terminal->listening) Pump(terminal);
 }
 
 const char* StringArg(FlValue* args, const char* key) {
@@ -188,9 +215,13 @@ void Start(TerminalBridge* bridge, FlMethodCall* call, FlValue* args) {
     return;
   }
 
-  auto* terminal = new Terminal{bridge, pid, master};
-  bridge->sessions.emplace(pid, terminal);
-  g_autoptr(FlValue) result = fl_value_new_int(pid);
+  const int64_t id = ++bridge->next_id;
+  auto* terminal = new Terminal{bridge, id, pid, master};
+  bridge->sessions.emplace(id, terminal);
+  terminal->watcher = g_child_watch_add(pid, ChildExited, terminal);
+  g_autoptr(FlValue) result = fl_value_new_map();
+  fl_value_set_string_take(result, "id", fl_value_new_int(id));
+  fl_value_set_string_take(result, "pid", fl_value_new_int(pid));
   fl_method_call_respond_success(call, result, nullptr);
 }
 
@@ -203,18 +234,25 @@ void Handle(FlMethodChannel* channel, FlMethodCall* call, gpointer data) {
     return;
   }
 
-  const auto entry = bridge->sessions.find(IntArg(args, "pid"));
+  const auto entry = bridge->sessions.find(IntArg(args, "id"));
   if (entry == bridge->sessions.end()) {
     fl_method_call_respond_success(call, nullptr, nullptr);
     return;
   }
 
   Terminal* terminal = entry->second;
-  if (g_str_equal(method, "listen") && !terminal->watcher) {
-    terminal->reader = g_unix_fd_add(
-        terminal->fd, static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR),
-        ReadReady, terminal);
-    terminal->watcher = g_child_watch_add(terminal->pid, ChildExited, terminal);
+  if (g_str_equal(method, "listen") && !terminal->listening) {
+    terminal->listening = true;
+    terminal->reader = g_unix_fd_add_full(
+        G_PRIORITY_DEFAULT_IDLE, terminal->fd,
+        static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR),
+        ReadReady, terminal, nullptr);
+    if (terminal->exited) Pump(terminal);
+  } else if (g_str_equal(method, "signal") && !terminal->exited) {
+    const int64_t signal = IntArg(args, "signal");
+    if (signal == SIGHUP || signal == SIGKILL) {
+      kill(terminal->pid, signal);
+    }
   } else if (g_str_equal(method, "resize") && terminal->fd >= 0) {
     const int64_t rows = IntArg(args, "rows");
     const int64_t cols = IntArg(args, "cols");

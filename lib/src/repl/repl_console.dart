@@ -90,7 +90,7 @@ Examples:
   String _prepare(String source) {
     if (source.endsWith(';') ||
         source.endsWith('}') ||
-        source.startsWith('Flexx')) {
+        ReplSession.isProgram(source)) {
       return source;
     }
 

@@ -29,26 +29,28 @@ class StudioTerminal extends StatefulWidget {
 
 class StudioTerminalState extends State<StudioTerminal> {
   Terminal _terminal = Terminal(maxLines: 10000);
+  final _focus = FocusNode(debugLabel: 'Integrated terminal');
   TerminalPty? _pty;
   StreamSubscription<String>? _subscription;
+  Completer<void>? _outputDrained;
   bool _starting = false;
   int _generation = 0;
   Future<void> _cleanup = Future.value();
   Future<void>? _pendingStart;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.visible) unawaited(_begin());
-  }
+  Timer? _outputTimer;
+  final _pendingOutput = StringBuffer();
+  bool _closing = false;
+  static const _pendingOutputLimit = 256 * 1024;
 
   @override
   void didUpdateWidget(covariant StudioTerminal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.workspace != widget.workspace) {
-      unawaited(_restart(start: widget.visible));
+      if (_pty != null || _starting) {
+        unawaited(_restart(start: widget.visible, focus: false));
+      }
     } else if (!oldWidget.visible && widget.visible && _generation == 0) {
-      unawaited(_begin());
+      unawaited(_begin().then((_) => _focusTerminal()));
     }
   }
 
@@ -97,7 +99,7 @@ class StudioTerminalState extends State<StudioTerminal> {
           .cast<List<int>>()
           .transform(const Utf8Decoder(allowMalformed: true))
           .listen((text) {
-            if (identical(_pty, pty)) terminal.write(text);
+            if (identical(_pty, pty)) _queueOutput(text, terminal);
           });
 
       terminal.onOutput = (data) {
@@ -109,9 +111,19 @@ class StudioTerminalState extends State<StudioTerminal> {
         }
       };
 
+      final drained = _outputDrained = Completer<void>();
+      _subscription!.onDone(() {
+        if (!drained.isCompleted) drained.complete();
+      });
       unawaited(
-        pty.exitCode.then((code) {
+        pty.exitCode.then((code) async {
           if (!mounted || !identical(_pty, pty)) return;
+          await drained.future.timeout(
+            const Duration(seconds: 1),
+            onTimeout: () {},
+          );
+          if (!mounted || !identical(_pty, pty)) return;
+          _flushOutput(terminal);
           terminal.write('\r\n[Process exited with code $code]\r\n');
           unawaited(stop(exited: true));
           setState(() {});
@@ -126,6 +138,30 @@ class StudioTerminalState extends State<StudioTerminal> {
         setState(() => _starting = false);
       }
     }
+  }
+
+  void _queueOutput(String text, Terminal terminal) {
+    if (_pendingOutput.length + text.length > _pendingOutputLimit) {
+      _pendingOutput.clear();
+      // A lost chunk may have ended inside an ANSI sequence.
+      _pendingOutput.write('\x18\r\n[Terminal output truncated]\r\n');
+    }
+    _pendingOutput.write(text);
+    _outputTimer ??= Timer(
+      const Duration(milliseconds: 16),
+      () => _flushOutput(terminal),
+    );
+  }
+
+  void _flushOutput(Terminal terminal) {
+    _outputTimer?.cancel();
+    _outputTimer = null;
+    if (mounted &&
+        identical(_terminal, terminal) &&
+        _pendingOutput.isNotEmpty) {
+      terminal.write(_pendingOutput.toString());
+    }
+    _pendingOutput.clear();
   }
 
   void _send(TerminalPty terminal, Uint8List bytes) {
@@ -147,12 +183,12 @@ class StudioTerminalState extends State<StudioTerminal> {
     final session = pty.pid;
     final children = await _signalSessionJobs(session, ProcessSignal.sighup);
     if (!exited) {
-      pty.kill(ProcessSignal.sighup);
+      await pty.signal(ProcessSignal.sighup);
       try {
         await pty.exitCode.timeout(const Duration(milliseconds: 400));
       } on TimeoutException {
-        pty.kill(ProcessSignal.sigkill);
-        await pty.exitCode;
+        await pty.signal(ProcessSignal.sigkill);
+        await pty.exitCode.timeout(const Duration(seconds: 2));
       }
     }
     if (children) {
@@ -166,7 +202,9 @@ class StudioTerminalState extends State<StudioTerminal> {
   ) async {
     if (!Platform.isLinux) return false;
     var signalled = false;
+    final elapsed = Stopwatch()..start();
     await for (final entity in Directory('/proc').list(followLinks: false)) {
+      if (elapsed.elapsed > const Duration(seconds: 1)) break;
       final pid = int.tryParse(entity.path.substring('/proc/'.length));
       if (pid == null || pid == session) continue;
       try {
@@ -185,21 +223,44 @@ class StudioTerminalState extends State<StudioTerminal> {
   Future<void> stop({bool exited = false}) {
     _generation++;
     _starting = false;
+    _outputTimer?.cancel();
+    _outputTimer = null;
+    _pendingOutput.clear();
+    final drained = _outputDrained;
+    _outputDrained = null;
+    if (drained != null && !drained.isCompleted) drained.complete();
     final launch = _pendingStart;
     final pty = _pty;
     _pty = null;
     final subscription = _subscription;
     _subscription = null;
 
-    _cleanup = _cleanup.then((_) async {
-      if (subscription != null) await subscription.cancel();
-      if (pty != null) await _stopSession(pty, exited: exited);
-      if (launch != null) await launch;
-    });
+    _cleanup = _cleanup
+        .then((_) async {
+          if (subscription != null) await subscription.cancel();
+          if (pty != null) await _stopSession(pty, exited: exited);
+          if (launch != null) await launch.timeout(const Duration(seconds: 20));
+        })
+        .catchError((Object error) {
+          if (mounted) {
+            _terminal.write('\r\n[Terminal cleanup failed: $error]\r\n');
+          }
+        });
     return _cleanup;
   }
 
-  Future<void> _restart({bool start = true}) async {
+  Future<void> _closeSession() async {
+    if (_closing) return;
+    setState(() => _closing = true);
+    try {
+      await stop();
+    } finally {
+      if (mounted) setState(() => _closing = false);
+    }
+  }
+
+  Future<void> _restart({bool start = true, bool focus = true}) async {
+    if (_closing) return;
     final completion = stop();
     final generation = _generation;
     await completion;
@@ -207,9 +268,14 @@ class StudioTerminalState extends State<StudioTerminal> {
     setState(() => _terminal = Terminal(maxLines: 10000));
     if (start) {
       await _begin();
+      if (focus) _focusTerminal();
     } else {
       _generation = 0;
     }
+  }
+
+  void _focusTerminal() {
+    if (mounted && widget.visible && _pty != null) _focus.requestFocus();
   }
 
   @override
@@ -232,27 +298,30 @@ class StudioTerminalState extends State<StudioTerminal> {
               ),
               IconButton(
                 tooltip: 'Clear $label',
-                onPressed: () => _terminal.write('\x1b[2J\x1b[3J\x1b[H'),
+                onPressed: () {
+                  _pendingOutput.clear();
+                  _terminal.write('\x1b[2J\x1b[3J\x1b[H');
+                },
                 icon: const Icon(Icons.delete_outline, size: 16),
               ),
               if (_pty != null) ...[
                 IconButton(
                   tooltip: 'Interrupt $label (Ctrl+C)',
-                  onPressed: () => _send(_pty!, Uint8List.fromList([3])),
+                  onPressed: () {
+                    _send(_pty!, Uint8List.fromList([3]));
+                    _focusTerminal();
+                  },
                   icon: const Icon(Icons.stop, size: 16),
                 ),
                 IconButton(
                   tooltip: 'Close $label session',
-                  onPressed: () {
-                    unawaited(stop());
-                    setState(() {});
-                  },
+                  onPressed: _closeSession,
                   icon: const Icon(Icons.close, size: 16),
                 ),
               ],
               IconButton(
                 tooltip: _pty == null ? 'Start $label' : 'Restart $label',
-                onPressed: _starting ? null : _restart,
+                onPressed: _starting || _closing ? null : _restart,
                 icon: Icon(
                   _pty == null ? Icons.play_arrow : Icons.refresh,
                   size: 16,
@@ -261,7 +330,12 @@ class StudioTerminalState extends State<StudioTerminal> {
             ],
           ),
         ),
-        Expanded(child: ClipRect(child: TerminalView(_terminal))),
+        Expanded(
+          child: ExcludeFocus(
+            excluding: !widget.visible,
+            child: ClipRect(child: TerminalView(_terminal, focusNode: _focus)),
+          ),
+        ),
       ],
     );
   }
@@ -269,6 +343,7 @@ class StudioTerminalState extends State<StudioTerminal> {
   @override
   void dispose() {
     unawaited(stop());
+    _focus.dispose();
     super.dispose();
   }
 }

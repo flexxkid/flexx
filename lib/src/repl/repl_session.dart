@@ -1,4 +1,5 @@
 import '../compiler/compiler.dart';
+import '../ast/statement.dart';
 import '../lexer/lexer.dart';
 import '../parser/parser.dart';
 import '../runtime/environment.dart';
@@ -19,19 +20,29 @@ class ReplSession {
     _environment = Environment();
   }
 
+  static final _program = RegExp(r'^Flexx\b');
+
+  static bool isProgram(String source) => _program.hasMatch(source);
+
   void execute(String source) {
     final trimmed = source.trim();
 
     if (trimmed.isEmpty) return;
 
-    final programSource = trimmed.startsWith('Flexx')
-        ? trimmed
-        : 'Flexx {\n$trimmed\n}';
+    final programSource = isProgram(trimmed) ? trimmed : 'Flexx {\n$trimmed\n}';
 
     final tokens = Lexer(programSource).scanTokens();
 
     final program = Parser(tokens).parse();
 
+    if (program.statements.any(
+      (statement) =>
+          statement is ImportStatement || statement is ExportStatement,
+    )) {
+      throw const FormatException(
+        'Imports and exports require a saved Flexx program.',
+      );
+    }
     final bytecode = Compiler().compile(program);
 
     final machine = VirtualMachine(
